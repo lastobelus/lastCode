@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test drives disposable Git repositories and checkpoint subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import -- This test drives disposable Git repositories and checkpoint subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -249,7 +249,7 @@ describe("pinned checkpoint revisions", () => {
     }
   });
 
-  it("publishes a revision without touching a newer retained repair or selection", () => {
+  it("retries a pinned revision hook while preserving a newer retained repair", () => {
     const { fixture, source, merged, environment } = historicalFixture();
     try {
       const { repo } = fixture;
@@ -292,13 +292,29 @@ describe("pinned checkpoint revisions", () => {
         true,
       );
       assert.equal(NodeFS.readFileSync(selectionPath, "utf8"), selection);
-      const result = checkpoint(
-        fixture,
-        ["--revision-only", NIGHTLY_A, "--push-tags", "--promote"],
-        environment,
+      const ready = NodePath.join(fixture.root, "post-publish-ready");
+      write(
+        fixture.home,
+        ".lastcode/automation/checkpoint-supervisor.json",
+        JSON.stringify({
+          postPublishCommand: [
+            process.execPath,
+            "-e",
+            'if (!require("node:fs").existsSync(process.argv[1])) process.exitCode = 7;',
+            ready,
+          ],
+        }),
       );
-      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const args = ["--revision-only", NIGHTLY_A, "--push-tags", "--promote"];
+      const failed = checkpoint(fixture, args, environment);
+      assert.equal(failed.status, 75, failed.stderr || failed.stdout);
       const revision = `refs/tags/lastcode/revision/${NIGHTLY_A}.1`;
+      const publishedTag = git(fixture.origin, ["rev-parse", revision]);
+      assert.equal(NodeFS.readFileSync(selectionPath, "utf8"), selection);
+      NodeFS.writeFileSync(ready, "");
+      const result = checkpoint(fixture, args, environment);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.equal(git(fixture.origin, ["rev-parse", revision]), publishedTag);
       const built = remoteCommit(fixture.origin, revision);
       assert.notEqual(gitResult(repo, ["merge-base", "--is-ancestor", NIGHTLY_B, built]).status, 0);
       assert.equal(
@@ -403,7 +419,15 @@ interface CandidateReport {
     readonly upstreamCommit: string;
     readonly sourceCommit: string;
   };
-  readonly steps: ReadonlyArray<{ readonly label: string; readonly status: string }>;
+  readonly steps: ReadonlyArray<{
+    readonly label: string;
+    readonly status: string;
+    readonly attempts?: ReadonlyArray<{
+      readonly status: string;
+      readonly logPath: string;
+      readonly exitCode?: number;
+    }>;
+  }>;
 }
 
 function candidateReports(commonGitDir: string): CandidateReport[] {
@@ -418,23 +442,169 @@ function candidateReports(commonGitDir: string): CandidateReport[] {
 }
 
 describe("complete checkpoint candidate validation", () => {
-  it.each(["lint", "smoke checks", "dependency installation"] as const)(
-    "retains an initial checkpoint after failed %s and collects only ordinary check failures",
-    (failure) => {
+  it.each([
+    "passes on retry",
+    "fails twice",
+    "candidate changed",
+    "second retry invalidated",
+    "app unavailable",
+  ] as const)("retains validation evidence when a revision test step %s", (mode) => {
+    const { fixture, merged, environment } = historicalFixture(false);
+    try {
+      const first = checkpoint(fixture, ["--push-tags"], environment);
+      assert.equal(first.status, 0, first.stderr || first.stdout);
+      git(fixture.repo, ["push", "--quiet", "origin", `${merged}:refs/heads/lastcode/main`]);
+
+      const events = NodePath.join(fixture.root, "ci-events");
+      const failures = NodePath.join(fixture.root, "ci-failures");
+      const noticePath = NodePath.join(fixture.root, "retry-notice");
+      const deliveryFault = NodePath.join(fixture.root, "delivery-fault");
+      NodeFS.mkdirSync(failures);
+      if (mode === "app unavailable") {
+        NodeFS.writeFileSync(deliveryFault, mode);
+      }
+      write(
+        fixture.home,
+        ".lastcode/automation/checkpoint-supervisor.json",
+        JSON.stringify({
+          recoveryThreadId: "fixture-maintenance-thread",
+        }),
+      );
+      write(
+        fixture.home,
+        ".lastcode/bin/t3",
+        `#!/bin/sh
+if [ -f ${JSON.stringify(deliveryFault)} ]; then
+  echo 'The owning LastCode server is not available; thread send has no offline fallback.' >&2
+  exit 1
+fi
+printf '%s\\n' "$@" >> ${JSON.stringify(noticePath)}
+echo '{"kind":"accepted"}'
+`,
+      );
+      NodeFS.chmodSync(NodePath.join(fixture.home, ".lastcode/bin/t3"), 0o755);
+      const tag = `lastcode/revision/${NIGHTLY_B}.1`;
+      const result = checkpoint(fixture, ["--push-tags", "--promote"], {
+        ...environment,
+        FIXTURE_CI_FAILURES: failures,
+        FIXTURE_CI_EVENTS: events,
+        FIXTURE_CI_TEST_RETRY: mode,
+        FIXTURE_UNPUBLISHED_TAG: tag,
+        LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: "fixture-supervisor",
+      });
+      const changed = mode === "candidate changed";
+      const invalidated = mode === "second retry invalidated";
+      const recovered = !changed && !invalidated && mode !== "fails twice";
+      assert.equal(result.status, recovered ? 0 : 1, result.stderr || result.stdout);
+      const commonGitDir = git(fixture.repo, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ]);
+      const report = candidateReports(commonGitDir).find(
+        (entry) => entry.context.checkpointTag === tag,
+      )!;
+      assert.equal(
+        report.status,
+        recovered ? "passed" : mode === "fails twice" ? "failed" : "incomplete",
+      );
+      assert.equal(remoteMissing(fixture.origin, `refs/tags/${tag}`), !recovered);
+      assert.equal(
+        NodeFS.existsSync(resolveFullCiStampPath(commonGitDir, report.commit)),
+        recovered,
+      );
+
+      const label = "Workspace tests (@fixture/later)";
+      const step = report.steps.find((entry) => entry.label === label)!;
+      const leafEvents = NodeFS.readFileSync(events, "utf8").trim().split("\n");
+      const tests = (workspace: string) =>
+        leafEvents.filter(
+          (event) =>
+            event.startsWith(`vp run --filter ${workspace} `) && event.includes(" --no-cache "),
+        );
+      assert.equal(tests("@fixture/early").length, invalidated ? 2 : 1);
+      assert.equal(tests("@fixture/later").length, changed ? 1 : 2);
+      assert.equal(leafEvents.filter((event) => event === "release-smoke").length, 1);
+      if (invalidated) {
+        assert.match(result.stderr, /Working tree must be clean/u);
+        assert.equal(step.attempts?.length, 2);
+        const notice = NodeFS.readFileSync(noticePath, "utf8");
+        assert.include(
+          notice,
+          `During Full CI for ${tag}, Workspace tests (@fixture/early) passed on retry.`,
+        );
+        assert.notInclude(notice, label);
+        return;
+      }
+      if (changed) {
+        assert.match(result.stderr, /Working tree must be clean/u);
+        assert.isUndefined(step.attempts);
+      } else {
+        assert.equal(step.status, recovered ? "passed" : "failed");
+        const [initial, retry] = step.attempts!;
+        assert.equal(initial!.status, "failed");
+        assert.equal(initial!.exitCode, 1);
+        assert.match(NodeFS.readFileSync(initial!.logPath, "utf8"), /fixture first test failure/u);
+        assert.match(
+          NodeFS.readFileSync(retry!.logPath, "utf8"),
+          recovered ? /fixture passed on retry/u : /fixture second test failure/u,
+        );
+      }
+      assert.equal(NodeFS.existsSync(noticePath), recovered && mode !== "app unavailable");
+      if (recovered) {
+        const reportDir = NodePath.dirname(step.attempts![0]!.logPath);
+        const pending = NodePath.join(reportDir, "retry-notice.json");
+        if (mode === "app unavailable") {
+          assert.equal(NodeFS.existsSync(pending), true);
+          NodeFS.unlinkSync(deliveryFault);
+          const rerun = checkpoint(fixture, ["--push-tags", "--promote"], {
+            ...environment,
+            LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: "fixture-next-supervisor",
+          });
+          assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
+        }
+        assert.equal(NodeFS.existsSync(pending), false);
+        const notice = NodeFS.readFileSync(noticePath, "utf8");
+        assert.include(notice, "fixture-maintenance-thread");
+        assert.include(notice, `During Full CI for ${tag}, ${label} passed on retry.`);
+        assert.include(notice, NodePath.join(reportDir, "report.json"));
+        assert.equal(notice.split("passed on retry.").length, 2);
+      }
+    } finally {
+      NodeFS.rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { failure: "lint", checks: ["lint"], failedLabels: ["Format and lint"] },
+    { failure: "unused code", checks: ["knip"], failedLabels: ["Check unused code"] },
+    {
+      failure: "GitHub generation",
+      checks: ["github-generate"],
+      failedLabels: ["Check generated GitHub GraphQL operations"],
+    },
+    {
+      failure: "Expo generation",
+      checks: ["expo-generate"],
+      failedLabels: ["Check generated Expo GraphQL operations"],
+    },
+    {
+      failure: "smoke checks",
+      checks: ["typecheck", "test"],
+      failedLabels: ["Workspace typecheck (@fixture/early)", "Workspace tests (@fixture/later)"],
+    },
+    { failure: "dependency installation", checks: ["install"], failedLabels: [] },
+  ])(
+    "retains an initial checkpoint after failed $failure and collects only ordinary check failures",
+    ({ failure, checks, failedLabels }) => {
       const { fixture, source, environment } = historicalFixture();
       try {
         const failures = NodePath.join(fixture.root, "ci-failures");
-        const events = NodePath.join(fixture.root, "ci-events");
-        const checks =
-          failure === "smoke checks"
-            ? ["typecheck", "test"]
-            : [failure === "lint" ? "lint" : "install"];
         for (const check of checks) write(failures, check, "fail\n");
         const tag = `lastcode/checkpoint/${NIGHTLY_B}`;
         const result = checkpoint(fixture, ["--push-tags", "--promote"], {
           ...environment,
           FIXTURE_CI_FAILURES: failures,
-          FIXTURE_CI_EVENTS: events,
           FIXTURE_UNPUBLISHED_TAG: tag,
         });
         assert.notEqual(result.status, 0);
@@ -444,7 +614,7 @@ describe("complete checkpoint candidate validation", () => {
           "--git-common-dir",
         ]);
         const reports = candidateReports(commonGitDir);
-        if (failure === "smoke checks") {
+        if (failure !== "dependency installation") {
           assert.equal(reports.length, 1, result.stderr || result.stdout);
           const report = reports[0]!;
           assert.equal(report.status, "failed");
@@ -453,7 +623,7 @@ describe("complete checkpoint candidate validation", () => {
           assert.equal(report.context.sourceCommit, source);
           assert.deepStrictEqual(
             report.steps.filter((step) => step.status === "failed").map((step) => step.label),
-            ["Workspace typecheck (@fixture/early)", "Workspace tests (@fixture/later)"],
+            failedLabels,
           );
           assert.equal(
             report.steps.every((step) => ["passed", "failed"].includes(step.status)),
@@ -463,15 +633,9 @@ describe("complete checkpoint candidate validation", () => {
             report.steps.find((step) => step.label === "Release smoke")?.status,
             "passed",
           );
-        } else if (failure === "dependency installation") {
+        } else {
           assert.include(result.stderr, "install --frozen-lockfile");
           assert.equal(reports.length, 0, result.stdout);
-        } else {
-          assert.include(result.stdout, "fixture lint failure");
-          assert.equal(reports.length, 0, result.stdout);
-          const leafEvents = NodeFS.readFileSync(events, "utf8").trim().split("\n");
-          assert.equal(leafEvents.at(-1), "vp check");
-          assert.equal(leafEvents.filter((event) => event === "vp check").length, 1);
         }
         const retained = recoveryWorktree(fixture.repo);
         assert.equal(NodeFS.existsSync(retained), true);
@@ -558,20 +722,7 @@ describe("complete checkpoint candidate validation", () => {
           FIXTURE_CI_EVENTS: events,
           FIXTURE_UNPUBLISHED_TAG: tag,
         };
-        if (mode !== "revision") {
-          write(failures, "lint", "fail\n");
-          const lintFailed = checkpoint(fixture, ["--push-tags", "--promote"], ciEnvironment);
-          assert.notEqual(lintFailed.status, 0);
-          assert.include(lintFailed.stdout, "fixture lint failure");
-          assert.equal(candidateReports(commonGitDir).length, reportCount, lintFailed.stdout);
-          assert.equal(NodeFS.readFileSync(events, "utf8").trim().split("\n").at(-1), "vp check");
-          assert.equal(remoteMissing(fixture.origin, `refs/tags/${tag}`), true);
-          assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), recordedSource);
-          if (selection !== undefined)
-            assert.equal(NodeFS.readFileSync(selectionPath, "utf8"), selection);
-          NodeFS.rmSync(NodePath.join(failures, "lint"));
-        }
-        for (const check of ["typecheck", "test"]) write(failures, check, "fail\n");
+        for (const check of ["lint", "typecheck", "test"]) write(failures, check, "fail\n");
         const failed = checkpoint(fixture, ["--push-tags", "--promote"], ciEnvironment);
         assert.notEqual(failed.status, 0);
         const reports = candidateReports(commonGitDir);
@@ -587,7 +738,11 @@ describe("complete checkpoint candidate validation", () => {
         assert.equal(report!.context.upstreamCommit, upstreamCommit);
         assert.deepStrictEqual(
           report!.steps.filter((step) => step.status === "failed").map((step) => step.label),
-          ["Workspace typecheck (@fixture/early)", "Workspace tests (@fixture/later)"],
+          [
+            "Format and lint",
+            "Workspace typecheck (@fixture/early)",
+            "Workspace tests (@fixture/later)",
+          ],
         );
         assert.equal(
           report!.steps.every((step) => ["passed", "failed"].includes(step.status)),

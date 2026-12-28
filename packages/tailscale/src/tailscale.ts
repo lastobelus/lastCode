@@ -131,11 +131,13 @@ export class TailscaleCommandTimeoutError extends Schema.TaggedError<TailscaleCo
   }
 }
 
-type TailscaleCommandError =
-  | TailscaleCommandSpawnError
-  | TailscaleCommandOutputError
-  | TailscaleCommandExitError
-  | TailscaleCommandTimeoutError;
+const TailscaleCommandError = Schema.Union([
+  TailscaleCommandSpawnError,
+  TailscaleCommandOutputError,
+  TailscaleCommandExitError,
+  TailscaleCommandTimeoutError,
+]);
+type TailscaleCommandError = typeof TailscaleCommandError.Type;
 
 export class TailscaleStatusParseError extends Schema.TaggedError<TailscaleStatusParseError>()(
   "TailscaleStatusParseError",
@@ -521,7 +523,11 @@ function authorityPort(authority: string): number | null {
 
 function servePortState(
   status: TailscaleServeStatusJson,
-  input: { readonly servePort: number; readonly proxy: string },
+  input: {
+    readonly servePort: number;
+    readonly proxy: string;
+    readonly allowSharedPortRoot?: boolean;
+  },
 ): TailscaleServePortState {
   // Foreground serve sessions override background configuration. Never reuse,
   // replace, or remove a handler while another session owns the selected port.
@@ -565,9 +571,9 @@ function servePortState(
   }
 
   const handlers = entries[0]?.[1].Handlers;
-  if (handlers === undefined || Object.keys(handlers).length !== 1) {
-    return "occupied";
-  }
+  if (handlers === undefined) return "occupied";
+  if (input.allowSharedPortRoot && !Object.hasOwn(handlers, "/")) return "absent";
+  if (Object.keys(handlers).length !== 1) return "occupied";
   const root = handlers["/"];
   if (typeof root !== "object" || root === null || Array.isArray(root)) {
     return "occupied";
@@ -579,6 +585,7 @@ function servePortState(
 const readTailscaleServePortState = (input: {
   readonly servePort: number;
   readonly proxy: string;
+  readonly allowSharedPortRoot?: boolean;
 }): Effect.Effect<
   TailscaleServePortState,
   TailscaleCommandError | TailscaleStatusParseError,
@@ -608,6 +615,8 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   readonly localHost?: string;
   /** The caller verified the current handler is dead or fronts this exact T3 environment. */
   readonly replaceVerifiedHandler?: boolean;
+  /** Permit adding an unmounted root alongside existing Serve sub-paths. */
+  readonly allowSharedPortRoot?: boolean;
 }): Effect.fn.Return<void, TailscaleServeError, ChildProcessSpawner.ChildProcessSpawner> {
   // Without the capability `tailscale serve` prints an enablement notice and exits 0, or blocks on
   // it, having configured nothing either way.
@@ -618,7 +627,11 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   const localHost = input.localHost ?? "127.0.0.1";
   const proxy = `http://${localHost}:${input.localPort}`;
-  const state = yield* readTailscaleServePortState({ servePort, proxy });
+  const state = yield* readTailscaleServePortState({
+    servePort,
+    proxy,
+    ...(input.allowSharedPortRoot ? { allowSharedPortRoot: true } : {}),
+  });
   if (state === "exact") {
     return;
   }
@@ -673,17 +686,25 @@ export const disableTailscaleServe = Effect.fn("tailscale.disableTailscaleServe"
     readonly mount?: string;
     readonly localPort?: number;
     readonly localHost?: string;
+    readonly replaceVerifiedHandler?: boolean;
   } = {},
 ): Effect.fn.Return<void, TailscaleServeError, ChildProcessSpawner.ChildProcessSpawner> {
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   if (input.localPort !== undefined) {
+    if (input.mount !== undefined && input.mount !== "/") {
+      return yield* new TailscaleServePortOccupiedError({ servePort });
+    }
     const localHost = input.localHost ?? "127.0.0.1";
     const proxy = `http://${localHost}:${input.localPort}`;
     const state = yield* readTailscaleServePortState({ servePort, proxy });
     if (state === "absent") {
       return;
     }
-    if (state === "occupied" || state === "funnel" || state === "replaceable") {
+    if (
+      state === "occupied" ||
+      state === "funnel" ||
+      (state === "replaceable" && input.replaceVerifiedHandler !== true)
+    ) {
       return yield* new TailscaleServePortOccupiedError({ servePort });
     }
     yield* runTailscaleCommand(
@@ -870,7 +891,7 @@ export const parseTailscaleServeRootHolders = (
   servePort: number,
   target: { readonly host: string; readonly port: number },
 ): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
-  const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
+  const status = decodeTailscaleServeRouteStatusJson(rawServeStatusJson);
   if (Option.isNone(status)) return undefined;
   const config = status.value ?? undefined;
   const tcp: ReadonlyArray<TailscaleServeRootHolder> =
@@ -936,16 +957,13 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
 export const readTailscaleServePortIsShareable = Effect.fn(
   "tailscale.readTailscaleServePortIsShareable",
 )(function* (servePort: number) {
-  const status = decodeTailscaleServeStatusJson(
+  const status = yield* decodeTailscaleServeStatusJson(
     yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
-  );
-  if (Option.isNone(status)) {
-    return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
-  }
+  ).pipe(Effect.mapError((cause) => new TailscaleStatusParseError({ cause })));
   const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
   return (
-    Object.keys(status.value?.Web ?? {}).some(onPort) &&
-    !Object.entries(status.value?.AllowFunnel ?? {}).some(
+    Object.keys(status?.Web ?? {}).some(onPort) &&
+    !Object.entries(status?.AllowFunnel ?? {}).some(
       ([hostPort, allowed]) => allowed && onPort(hostPort),
     )
   );

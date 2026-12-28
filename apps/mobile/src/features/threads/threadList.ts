@@ -2,17 +2,26 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ThreadListRowItem as SharedThreadListRowItem,
   type ThreadListVariant,
+  resolveThreadListRowStatus as resolveBaseThreadListRowStatus,
+  resolveThreadListStatus as resolveBaseThreadListStatus,
+  resolveThreadListSwipeActions as resolveDefaultThreadSwipeActions,
+  type ThreadListStatus as BaseThreadListStatus,
+  type ThreadListSwipeAction,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   resolveSnoozePresets,
   type SnoozePreset,
+  hasUnseenRunFailure,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { mSource, msg, part as gtPart, plural } from "gt-react-native";
-
+import { mSource, msg, part as gtPart, plural, type M } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { presentThreadArchive } from "@t3tools/client-runtime/state/thread-archive";
+import { threadRecoveryStatusLabel } from "@t3tools/client-runtime/state/thread-recovery";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { MenuAction } from "@react-native-menu/menu";
 
 export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask>;
 
@@ -99,4 +108,121 @@ export function threadListRowAccessibilityLabel(
   ]
     .filter(Boolean)
     .join(", ");
+}
+
+export type ThreadListStatus =
+  | BaseThreadListStatus
+  | "archiving"
+  | "archive-failed"
+  | "not-responding"
+  | "needs-repair";
+type MobileThreadListStatusInput = Parameters<typeof resolveBaseThreadListStatus>[0] &
+  Pick<EnvironmentThreadShell, "archivePending" | "recovery">;
+
+export function resolveThreadListStatus(thread: MobileThreadListStatusInput): ThreadListStatus {
+  const archive = presentThreadArchive(thread);
+  if (archive) return archive.status;
+  const recoveryLabel = threadRecoveryStatusLabel(thread.recovery);
+  if (recoveryLabel) return recoveryLabel === "Needs repair" ? "needs-repair" : "not-responding";
+  return resolveBaseThreadListStatus(thread);
+}
+
+export function resolveThreadListRowStatus(
+  thread: Parameters<typeof resolveBaseThreadListRowStatus>[0] & MobileThreadListStatusInput,
+): ThreadListStatus {
+  const status = resolveThreadListStatus(thread);
+  if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
+  return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+export type ThreadListCleanupAction = "retry-worktree-cleanup" | "keep-worktree";
+
+/** Failed cleanup tombstones keep their recovery actions reachable. */
+export function resolveThreadListCleanupActions(
+  cleanup: EnvironmentThreadShell["worktreeCleanup"],
+): readonly ThreadListCleanupAction[] {
+  return cleanup?.status === "failed" ? ["retry-worktree-cleanup", "keep-worktree"] : [];
+}
+
+type ArchiveAttempt = Pick<
+  NonNullable<EnvironmentThreadShell["archivePending"]>,
+  "threadId" | "commandId" | "status"
+>;
+
+/** Bind a native menu selection to the failed attempt displayed when it opened. */
+export function threadListArchiveFailureActionId(
+  attempt: ArchiveAttempt,
+  action: "dismiss" | "retry" = "dismiss",
+) {
+  return `${action}-archive-failure:${JSON.stringify([attempt.threadId, attempt.commandId])}`;
+}
+
+/** Archive stays available beside settlement; the handler reads the authoritative family. */
+export function withThreadListArchiveAction(
+  actions: ReadonlyArray<MenuAction>,
+  input: {
+    readonly archiveFamiliesSupported: boolean;
+    readonly archivePending?: ArchiveAttempt | null;
+  },
+  resolve: M = mSource,
+): MenuAction[] {
+  const archive: MenuAction = {
+    id:
+      input.archivePending?.status === "failed"
+        ? threadListArchiveFailureActionId(input.archivePending, "retry")
+        : "archive",
+    title: !input.archiveFamiliesSupported
+      ? resolve(msg("Archive (update server first)"))
+      : input.archivePending?.status === "failed"
+        ? resolve(msg("Retry archive"))
+        : input.archivePending?.status === "stopping"
+          ? resolve(msg("Archiving…"))
+          : resolve(msg({ context: "verb, thread action" })`Archive`),
+    image: "archivebox",
+    attributes: {
+      disabled: !input.archiveFamiliesSupported || input.archivePending?.status === "stopping",
+    },
+  };
+  const archiveActions = [
+    archive,
+    ...(input.archivePending?.status === "failed"
+      ? [
+          {
+            id: threadListArchiveFailureActionId(input.archivePending),
+            title: resolve(msg("Dismiss archive failure")),
+            image: "xmark.circle",
+            attributes: { disabled: !input.archiveFamiliesSupported },
+          },
+        ]
+      : []),
+  ];
+  if (actions.some((action) => action.id === "archive"))
+    return actions.flatMap((action) => (action.id === "archive" ? archiveActions : [action]));
+  const deleteIndex = actions.findIndex((action) => action.id === "delete");
+  const insertionIndex = deleteIndex < 0 ? actions.length : deleteIndex;
+  return [...actions.slice(0, insertionIndex), ...archiveActions, ...actions.slice(insertionIndex)];
+}
+
+export function resolveThreadListSwipeActions(input: {
+  readonly variant: ThreadListVariant;
+  readonly settlementSupported: boolean;
+  readonly archiveFamiliesSupported: boolean;
+  readonly persistent: boolean;
+  readonly archivePendingStatus?: "stopping" | "failed";
+  readonly snoozeSupported: boolean;
+  readonly snoozable: boolean;
+  readonly snoozed?: boolean;
+}): {
+  readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
+  readonly secondary: "snooze" | "archive" | null;
+} {
+  const canArchive =
+    input.archiveFamiliesSupported &&
+    !input.persistent &&
+    input.archivePendingStatus !== "stopping";
+  const { primary, secondary } = resolveDefaultThreadSwipeActions(input);
+  return {
+    primary,
+    secondary: secondary ?? (primary !== "archive" && canArchive ? "archive" : null),
+  };
 }

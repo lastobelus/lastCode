@@ -27,15 +27,18 @@ function macAppBundlePath(executable: string): string | undefined {
   return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
-function helperHtml(permission: MacPermission, icon: string) {
+function helperHtml(permission: MacPermission, icon: string, appName: string) {
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
+  const brandedLabel = (message: string) =>
+    escapeHtml(m(message).replaceAll("T3 Code", () => appName));
   return renderHtml(helperTemplate, {
     locale: escapeHtml(getLocale()),
     title,
     icon: escapeHtml(icon),
     close: escapeHtml(m(msg("Close permission helper"))),
-    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),
-    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),
+    heading: brandedLabel(msg("↑ Drag T3 Code into the list above")),
+    drag: brandedLabel(msg("Drag T3 Code to System Settings, or click to reveal in Finder")),
+    appName: escapeHtml(appName),
   });
 }
 
@@ -62,12 +65,13 @@ export class MacPermissionHelper {
     if (generation !== this.generation) return;
     const bundle = macAppBundlePath(Electron.app.getPath("exe"));
     if (!bundle) return;
+    const appName = bundle.slice(bundle.lastIndexOf("/") + 1, -".app".length);
     if (owner?.isDestroyed()) return;
     // Finder can return generic icons for mounted artifacts; use the packaging PNG.
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))
       .find((image) => !image.isEmpty());
-    if (!appIcon) throw new Error("The packaged T3 Code icon is missing.");
+    if (!appIcon) throw new Error(`The packaged ${appName} icon is missing.`);
     const icon = appIcon.resize({ width: 64, height: 64 });
     const window = new Electron.BrowserWindow({
       width: 560,
@@ -167,7 +171,7 @@ export class MacPermissionHelper {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     try {
       await window.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL()))}`,
+        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL(), appName))}`,
       );
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(

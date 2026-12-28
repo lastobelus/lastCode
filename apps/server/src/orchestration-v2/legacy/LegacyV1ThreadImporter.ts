@@ -19,6 +19,8 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   OrchestrationV2AppThreadJson,
+  OrchestrationV2ConversationMessageJson,
+  OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -35,9 +37,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import * as EventSink from "../EventSink.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { ThreadAnnotation, ThreadWorktreeCleanup } from "@t3tools/contracts/threadMetadata";
 
 const IMPORT_EVENT_PREFIX = "migration:v1";
 const TRANSCRIPT_MESSAGE_BATCH_SIZE = 50;
@@ -66,6 +68,9 @@ interface LegacyThreadRow {
   readonly linked_pull_request_json: string | null;
   readonly branch_pull_request_json: string | null;
   readonly active_order_key: string | null;
+  readonly annotation_json: string | null;
+  readonly persistent: number;
+  readonly worktree_cleanup_json: string | null;
   readonly deleted_at: string | null;
 }
 
@@ -81,6 +86,7 @@ interface LegacyMessageRow {
   readonly text: string;
   readonly attachments_json: string | null;
   readonly context_json?: string | null;
+  readonly source_thread_id: string | null;
   readonly is_streaming: number;
   readonly created_at: string;
   readonly updated_at: string;
@@ -149,6 +155,13 @@ const decodeLinkedPullRequest = Schema.decodeUnknownOption(ThreadLinkedPullReque
 const decodeStoredThread = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
+const decodeAnnotation = Schema.decodeEffect(Schema.fromJsonString(ThreadAnnotation));
+const decodeCleanup = Schema.decodeEffect(Schema.fromJsonString(ThreadWorktreeCleanup));
+const decodeMessage = Schema.decodeEffect(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
+);
+const decodeTurnItem = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+const decodeThread = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2AppThreadJson));
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
 
 function parseJson(json: string): unknown {
@@ -217,7 +230,10 @@ function nullableDateTime(value: string | null, fallback: DateTime.Utc): DateTim
   return value === null ? null : dateTimeOr(value, fallback);
 }
 
-function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): OrchestrationV2AppThread {
+const importedThread = Effect.fn("LegacyV1ThreadImporter.importedThread")(function* (
+  row: LegacyThreadRow,
+  importedAt: DateTime.Utc,
+) {
   const createdAt = dateTimeOr(row.created_at, dateTimeOr(row.updated_at, importedAt));
   const updatedAt = dateTimeOr(row.updated_at, createdAt);
   const threadId = ThreadId.make(row.thread_id);
@@ -253,6 +269,10 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
     activeOrderKey: row.active_order_key?.trim() || null,
     activeProviderThreadId: null,
     historyOrigin: "v1_import",
+    persistent: row.persistent === 1,
+    annotation: row.annotation_json === null ? null : yield* decodeAnnotation(row.annotation_json),
+    worktreeCleanup:
+      row.worktree_cleanup_json === null ? null : yield* decodeCleanup(row.worktree_cleanup_json),
     lineage: {
       parentThreadId: null,
       relationshipToParent: null,
@@ -272,8 +292,8 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
     pinOrderKey: row.pin_order_key?.trim() || null,
     lastVisitedAt: null,
     deletedAt: nullableDateTime(row.deleted_at, updatedAt),
-  };
-}
+  } satisfies OrchestrationV2AppThread;
+});
 
 function messageEvents(
   row: LegacyMessageRow,
@@ -293,6 +313,9 @@ function messageEvents(
     runId: null,
     nodeId: null,
     role: row.role,
+    ...(row.source_thread_id === null
+      ? {}
+      : { senderThreadId: ThreadId.make(row.source_thread_id) }),
     text: row.text,
     ...(context !== undefined ? { context } : {}),
     attachments,
@@ -324,6 +347,9 @@ function messageEvents(
           creationSource: "server",
           type: "user_message",
           messageId,
+          ...(row.source_thread_id === null
+            ? {}
+            : { senderThreadId: ThreadId.make(row.source_thread_id) }),
           inputIntent: "turn_start",
           text: row.text,
           ...(context !== undefined ? { context } : {}),
@@ -371,6 +397,7 @@ const make = Effect.gen(function* () {
         CASE WHEN item.turn_item_id IS NULL THEN message.text END AS text,
         CASE WHEN item.turn_item_id IS NULL THEN message.attachments_json END AS attachments_json,
         CASE WHEN item.turn_item_id IS NULL THEN message.context_json END AS context_json,
+        CASE WHEN item.turn_item_id IS NULL THEN message.source_thread_id END AS source_thread_id,
         message.is_streaming,
         message.created_at,
         message.updated_at,
@@ -401,6 +428,7 @@ const make = Effect.gen(function* () {
           message.text,
           message.attachments_json,
           message.context_json,
+          message.source_thread_id,
           message.is_streaming,
           message.created_at,
           message.updated_at,
@@ -431,6 +459,7 @@ const make = Effect.gen(function* () {
           message.text,
           message.attachments_json,
           message.context_json,
+          message.source_thread_id,
           message.is_streaming,
           message.created_at,
           message.updated_at,
@@ -487,6 +516,9 @@ const make = Effect.gen(function* () {
         thread.linked_pull_request_json,
         thread.branch_pull_request_json,
         thread.active_order_key,
+        thread.annotation_json,
+        thread.persistent,
+        thread.worktree_cleanup_json,
         thread.deleted_at,
         projection.payload_json,
         projection.updated_at AS projection_updated_at
@@ -506,6 +538,9 @@ const make = Effect.gen(function* () {
          OR json_type(projection.payload_json, '$.pullRequests') IS NULL
          OR json_type(projection.payload_json, '$.branchPullRequest') IS NULL
          OR json_type(projection.payload_json, '$.activeOrderKey') IS NULL
+         OR json_type(projection.payload_json, '$.annotation') IS NULL
+         OR json_type(projection.payload_json, '$.persistent') IS NULL
+         OR json_type(projection.payload_json, '$.worktreeCleanup') IS NULL
       ORDER BY thread.created_at ASC, thread.thread_id ASC
     `.pipe(NodeSqliteClient.readOnly);
     let repairedThreadCount = 0;
@@ -513,7 +548,7 @@ const make = Effect.gen(function* () {
       const decoded = decodeStoredThread(row.payload_json);
       if (Option.isNone(decoded)) continue;
       const current = decoded.value;
-      const legacy = importedThread(row, now);
+      const legacy = yield* importedThread(row, now);
       const legacyPullRequests = legacy.pullRequests ?? [];
       const repaired: OrchestrationV2AppThread = {
         ...current,
@@ -521,6 +556,10 @@ const make = Effect.gen(function* () {
           DateTime.make(row.projection_updated_at),
           () => current.updatedAt,
         ),
+        annotation: current.annotation === undefined ? legacy.annotation : current.annotation,
+        persistent: current.persistent === undefined ? legacy.persistent : current.persistent,
+        worktreeCleanup:
+          current.worktreeCleanup === undefined ? legacy.worktreeCleanup : current.worktreeCleanup,
         pinnedAt: current.pinnedAt === undefined ? legacy.pinnedAt : current.pinnedAt,
         autoSettleDisabledAt:
           current.autoSettleDisabledAt === undefined
@@ -573,6 +612,54 @@ const make = Effect.gen(function* () {
       });
       repairedThreadCount += 1;
     }
+    // Earlier V2 imports kept the transcript but omitted LastCode sender
+    // attribution. Repair only absent fields; a later V2 sender is authoritative.
+    const messageRepairs = yield* sql<{
+      readonly payload_json: string;
+      readonly source_thread_id: string;
+      readonly thread_payload_json: string;
+    }>`
+      SELECT message.payload_json, legacy.source_thread_id, thread.payload_json AS thread_payload_json
+      FROM orchestration_v2_projection_messages AS message
+      INNER JOIN projection_thread_messages AS legacy ON legacy.message_id = message.message_id
+      INNER JOIN orchestration_v2_legacy_imports AS imported ON imported.thread_id = message.thread_id
+      INNER JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
+      WHERE legacy.source_thread_id IS NOT NULL
+        AND json_type(message.payload_json, '$.senderThreadId') IS NULL
+    `;
+    for (const row of messageRepairs) {
+      const message = yield* decodeMessage(row.payload_json);
+      const thread = yield* decodeThread(row.thread_payload_json);
+      const senderThreadId = ThreadId.make(row.source_thread_id);
+      const events: Array<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make(`${IMPORT_EVENT_PREFIX}:message:${message.id}:sender-repair`),
+          type: "message.updated",
+          threadId: message.threadId,
+          occurredAt: thread.updatedAt,
+          payload: { ...message, senderThreadId },
+        },
+      ];
+      const itemRows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${message.threadId}
+          AND json_extract(payload_json, '$.messageId') = ${message.id}
+          AND json_extract(payload_json, '$.type') = 'user_message'
+          AND json_type(payload_json, '$.senderThreadId') IS NULL
+      `;
+      for (const itemRow of itemRows) {
+        const item = yield* decodeTurnItem(itemRow.payload_json);
+        if (item.type !== "user_message") continue;
+        events.push({
+          id: EventId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${item.id}:sender-repair`),
+          type: "turn-item.updated",
+          threadId: message.threadId,
+          occurredAt: thread.updatedAt,
+          payload: { ...item, senderThreadId },
+        });
+      }
+      yield* eventSink.write({ events });
+    }
     const rows = yield* sql<LegacyThreadRow>`
       SELECT
         thread.thread_id,
@@ -598,6 +685,9 @@ const make = Effect.gen(function* () {
         thread.linked_pull_request_json,
         thread.branch_pull_request_json,
         thread.active_order_key,
+        thread.annotation_json,
+        thread.persistent,
+        thread.worktree_cleanup_json,
         thread.deleted_at
       FROM projection_threads AS thread
       WHERE NOT EXISTS (
@@ -611,9 +701,9 @@ const make = Effect.gen(function* () {
       ORDER BY thread.created_at ASC, thread.thread_id ASC
     `.pipe(NodeSqliteClient.readOnly);
     let importedThreadCount = repairedThreadCount;
-    let importedMessageCount = 0;
+    let importedMessageCount = messageRepairs.length;
     for (const row of rows) {
-      const thread = importedThread(row, now);
+      const thread = yield* importedThread(row, now);
       const previews = yield* listShellMessages(thread.id);
       const events: Array<OrchestrationV2DomainEvent> = [
         {

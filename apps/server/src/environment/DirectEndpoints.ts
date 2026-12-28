@@ -184,6 +184,11 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
     return Effect.sync(() => socket.destroy());
   });
 
+export const CloudMetadataProbe = Context.Reference<Effect.Effect<boolean>>(
+  "t3/environment/DirectEndpoints/CloudMetadataProbe",
+  { defaultValue: () => probeCloudMetadata() },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -202,11 +207,12 @@ export const make = Effect.gen(function* () {
     config.loopbackByDefault && platform === "linux"
       ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
       : Effect.succeed(false);
+  const metadataProbe = yield* CloudMetadataProbe;
   const onCloudVm =
     config.privateNetworkOnly || config.loopbackByDefault
       ? yield* Effect.cached(
           isVirtualMachine.pipe(
-            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
+            Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : metadataProbe)),
           ),
         )
       : Effect.succeed(false);

@@ -7,21 +7,15 @@ const HOLD_HINT_LINGER_MS = 1200;
 
 type QuitHintMode = "hold" | "double-click";
 
-let quitHint: { mode: QuitHintMode | null; runningActionCount: number } = {
-  mode: null,
-  runningActionCount: 0,
-};
+let quitHint: QuitHintMode | null = null;
 let pressedMode: QuitHintMode = "hold";
 let hideTimer: number | undefined;
 const listeners = new Set<() => void>();
 let stopBridge: (() => void) | null = null;
 
-function setVisibleMode(
-  next: QuitHintMode | null,
-  runningActionCount = quitHint.runningActionCount,
-) {
-  if (next === quitHint.mode && runningActionCount === quitHint.runningActionCount) return;
-  quitHint = { mode: next, runningActionCount };
+function setVisibleMode(next: QuitHintMode | null) {
+  if (next === quitHint) return;
+  quitHint = next;
   for (const listener of listeners) listener();
 }
 
@@ -29,18 +23,17 @@ function subscribeQuitHint(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     stopBridge =
-      window.desktopBridge?.onQuitShortcut((hint, runningActionCount) => {
+      window.desktopBridge?.onQuitShortcut((hint) => {
         window.clearTimeout(hideTimer);
         if (hint.state === "down") {
           pressedMode = hint.mode;
-          setVisibleMode(hint.mode, runningActionCount);
+          setVisibleMode(hint.mode);
           return;
         }
         if (pressedMode === "double-click") {
-          setVisibleMode(null, runningActionCount);
+          setVisibleMode(null);
           return;
         }
-        setVisibleMode(quitHint.mode, runningActionCount);
         hideTimer = window.setTimeout(() => setVisibleMode(null), HOLD_HINT_LINGER_MS);
       }) ?? null;
   }
@@ -50,18 +43,14 @@ function subscribeQuitHint(listener: () => void): () => void {
     window.clearTimeout(hideTimer);
     stopBridge?.();
     stopBridge = null;
-    quitHint = { mode: null, runningActionCount: 0 };
+    quitHint = null;
   };
 }
 
 const readQuitHint = () => quitHint;
 
 export function QuitHoldOverlay() {
-  const { mode: visibleMode, runningActionCount } = useSyncExternalStore(
-    subscribeQuitHint,
-    readQuitHint,
-    readQuitHint,
-  );
+  const visibleMode = useSyncExternalStore(subscribeQuitHint, readQuitHint, readQuitHint);
   const gt = useGT();
 
   if (!visibleMode) return null;
@@ -77,9 +66,6 @@ export function QuitHoldOverlay() {
     >
       <div className="rounded-full bg-foreground/95 px-8 py-4 text-2xl font-bold text-background shadow-xl">
         {message}
-        {runningActionCount > 0
-          ? ` and cancel ${runningActionCount} running ${runningActionCount === 1 ? "Action" : "Actions"}`
-          : ""}
       </div>
     </div>
   );

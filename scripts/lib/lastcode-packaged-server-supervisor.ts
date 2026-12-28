@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The supervisor owns Node child processes and service state beyond the application runtime.
 // LastCode managed module: packaged server supervisor
 
 import * as NodeCrypto from "node:crypto";

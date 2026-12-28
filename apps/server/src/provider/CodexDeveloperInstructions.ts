@@ -1,6 +1,7 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructionSections } from "@t3tools/provider-core/server/runtimeInstructions";
+import { codexBackgroundWaitInstructions } from "./LastCodeBackgroundWait.ts";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -16,6 +17,7 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly homeWidgets?: boolean;
+  readonly backgroundWait?: boolean;
 }
 
 const normalizeAvailability = (
@@ -58,11 +60,15 @@ export function buildCodexAdditionalContext(
   toolsAvailable: boolean | T3CodeToolAvailability = true,
 ): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
-  const tools = toolInstructions(availability);
+  const [runtimeInstructions, previewHandoffs] = buildRuntimeInstructionSections({
+    harness: "Codex",
+    ...runtime,
+  });
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      t3CodeOrchestrationSections(availability.nativeSubagents, {
+      t3CodeOrchestrationSections({
+        nativeSubagents: availability.nativeSubagents,
         themeRouting: true,
         widgetRouting: availability.homeWidgets === true,
       }).map((section, index) => [
@@ -72,8 +78,10 @@ export function buildCodexAdditionalContext(
     ),
     t3_code_runtime: {
       kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
+      value:
+        runtimeInstructions + codexBackgroundWaitInstructions(availability.backgroundWait === true),
     },
-    ...tools,
+    t3_code_runtime_preview_handoffs: { kind: "application", value: previewHandoffs },
+    ...toolInstructions(availability),
   };
 }

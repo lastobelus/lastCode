@@ -1,13 +1,5 @@
-import {
-  CommandId,
-  MessageId,
-  type EnvironmentId,
-  type ProjectId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +14,7 @@ import { runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { forkParked, withoutParentSpan } from "../serverActivation.ts";
+import { type LaunchNotice, LaunchNotices } from "./LaunchNoticeService.lastcode.ts";
 
 const NOTICE_WAIT = Duration.hours(24);
 /** A notice that expired while the server was down still gets one look at its run. */
@@ -34,32 +27,9 @@ const retryBackoff = Schedule.exponential(Duration.seconds(2)).pipe(
   Schedule.upTo({ duration: NOTICE_WAIT }),
 );
 
-export interface LaunchNotice {
-  readonly callerId: ThreadId;
-  /** The linked environment the thread runs in; null when it runs here. */
-  readonly environmentId: EnvironmentId | null;
-  readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
-  readonly runId: RunId;
-  readonly link: string | null;
-}
-
 interface StoredNotice extends LaunchNotice {
   readonly expiresAt: string;
 }
-
-/**
- * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
- * work it delegated end. Pending notices are stored, so a restart waits for them again. A failed
- * read or write is retried until the notice expires; a refusal drops it.
- */
-export class LaunchNotices extends Context.Service<
-  LaunchNotices,
-  {
-    /** Returns once the notice is stored. Asking again for the same run sends no second message. */
-    readonly watch: (notice: LaunchNotice) => Effect.Effect<void>;
-  }
->()("t3/mcp/LaunchNotices") {}
 
 const noticeKey = (notice: LaunchNotice) =>
   `${notice.environmentId ?? "here"}:${notice.threadId}:${notice.runId}`;

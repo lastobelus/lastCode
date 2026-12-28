@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Standalone CI check reads the two generated measurements.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Standalone CI check reads the two generated measurements.
 import * as NodeFS from "node:fs";
 
 const measurements = [

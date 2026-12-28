@@ -1498,7 +1498,7 @@ it.effect.each(
   Object.entries(blankPayload).flatMap(([damaged, damage]) =>
     [false, true].map((offline) => ({ damaged, damage, offline })),
   ),
-)("history cleanup survives a blank $damaged (offline=$offline)", ({ damage, offline }) =>
+)("history cleanup survives a blank $damaged (offline=$offline)", ({ damaged, damage, offline }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -1520,6 +1520,13 @@ it.effect.each(
     yield* writeThread(interrupted, now);
     yield* deleteThread(interrupted, now);
 
+    // These indexes reject malformed writes before cleanup can see the damaged row.
+    if (damaged === "recent item event") {
+      yield* sql`DROP INDEX orchestration_events_v2_thread_created_target_idx`;
+    }
+    if (damaged === "purged deleted thread") {
+      yield* sql`DROP INDEX orchestration_v2_projection_threads_owned_parent_idx`;
+    }
     yield* sql.unsafe(damage);
     yield* TestClock.adjust("1 day");
     assert.isAbove((yield* prune()).deletedEventCount, 0);
@@ -1553,6 +1560,8 @@ it.effect("a live fork keeps its history when the deleted fork between them is d
     `;
     yield* deleteThread(source, now);
     yield* deleteThread(middle, now);
+    // Simulate a damaged tombstone predating the ownership index's JSON check.
+    yield* sql`DROP INDEX orchestration_v2_projection_threads_owned_parent_idx`;
     yield* sql`
       UPDATE orchestration_v2_projection_threads SET payload_json = ''
       WHERE thread_id = ${middle.id}

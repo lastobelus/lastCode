@@ -93,6 +93,21 @@ describe("claudeUsageResponseToLimits", () => {
     usedPercent: expect.closeTo(9.262, 10),
   };
 
+  it("distinguishes an unstarted subscription session from a missing quota response", () => {
+    const response = {
+      ...enterpriseResponse,
+      rate_limits: {
+        five_hour: null,
+        seven_day: { utilization: 20, resets_at: null },
+      },
+    };
+    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows[0]).toMatchObject({
+      id: "five_hour",
+      notStarted: true,
+      usedPercent: 0,
+    });
+  });
+
   it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
     expect(claudeUsageResponseToLimits({ checkedAt, response: enterpriseResponse }).limits).toEqual(
       {

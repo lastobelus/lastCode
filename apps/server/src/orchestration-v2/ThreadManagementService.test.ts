@@ -15,14 +15,12 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  RunAttemptId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
   OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
-  OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1635,7 +1633,13 @@ it.effect.each([
     const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const parent = makeThread(ThreadId.make("thread:stop-parent"), now);
-    const child = makeThread(ThreadId.make("thread:stop-child"), now);
+    const child = makeThread(ThreadId.make("thread:stop-child"), now, {
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+        rootThreadId: parent.id,
+      },
+    });
     const parentRun = makeRun(parent.id, RunId.make("parent-run"), now);
     const older = makeRun(child.id, RunId.make("older"), now, {
       ordinal: 2,
@@ -1724,7 +1728,16 @@ it.effect("stopDelegatedTasks reads no finished child on its own", () =>
         events: [
           threadCreatedEvent(parentId, makeThread(parentId, now)),
           ...childIds.flatMap((childId) => [
-            threadCreatedEvent(`created:${childId}`, makeThread(childId, now)),
+            threadCreatedEvent(
+              `created:${childId}`,
+              makeThread(childId, now, {
+                lineage: {
+                  parentThreadId: parentId,
+                  relationshipToParent: "subagent",
+                  rootThreadId: parentId,
+                },
+              }),
+            ),
             runEvent(`run:${childId}`, "run.created", makeRun(childId, RunId.make(childId), now)),
             {
               id: EventId.make(`task:${childId}`),
@@ -1826,6 +1839,11 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
     const now = yield* DateTime.now;
     const childId = ThreadId.make(`${stopHistoryId}:child`);
     const nestedId = ThreadId.make(`${stopHistoryId}:nested`);
+    const lineage = {
+      parentThreadId: stopHistoryId,
+      relationshipToParent: "subagent",
+      rootThreadId: stopHistoryId,
+    } as const;
     const nestedTask = delegatedTaskEvent("nested-remote", now, {
       threadId: nestedId,
       remoteChild: finishedRemoteChild,
@@ -1833,7 +1851,7 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
-        threadCreatedEvent("child", makeThread(childId, now)),
+        threadCreatedEvent("child", makeThread(childId, now, { lineage })),
         runEvent("child-run", "run.created", makeRun(childId, RunId.make("child-run"), now)),
         delegatedTaskEvent("remote-old", now, { remoteChild: finishedRemoteChild }),
         delegatedTaskEvent("remote-new", now, {
@@ -1841,13 +1859,13 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
           startedAt: DateTime.add(now, { seconds: 1 }),
         }),
         // Walked before the running tasks, with a finished remote task of its own.
-        threadCreatedEvent("nested", makeThread(nestedId, now)),
+        threadCreatedEvent("nested", makeThread(nestedId, now, { lineage })),
         { ...nestedTask, threadId: nestedId },
         delegatedTaskEvent("nested", now, {
           childThreadId: nestedId,
           status: "running",
           result: null,
-          startedAt: DateTime.add(now, { seconds: 1 }),
+          startedAt: DateTime.add(now, { milliseconds: 500 }),
           completedAt: null,
         }),
         delegatedTaskEvent("running", now, {
@@ -1895,8 +1913,17 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
         childStopped: true,
       },
       {
+        command: {
+          type: "delegated_task.remote.stop",
+          parentThreadId: nestedId,
+          taskId: "nested-remote",
+        },
+        childStopped: true,
+      },
+      {
         command: { type: "delegated_task.remote.stop", taskId: "remote-new" },
         childStopped: true,
+        nestedRemoteStopped: true,
       },
     ]);
     const nested = yield* threads.getThreadRecords(nestedId, ["subagents"]);
@@ -2409,116 +2436,3 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
-
-it.effect.each([
-  { provider: "codex", active: true, strict: true, interruptsTools: false, native: true },
-  { provider: "claude", active: true, strict: undefined, interruptsTools: true, native: false },
-  { provider: "cursor", active: false, strict: undefined, interruptsTools: false, native: false },
-  { provider: "opencode", active: true, strict: undefined, interruptsTools: false, native: false },
-  {
-    provider: "strict-interrupting",
-    active: true,
-    strict: true,
-    interruptsTools: true,
-    native: false,
-  },
-  {
-    provider: "missing-session",
-    active: true,
-    strict: true,
-    interruptsTools: false,
-    native: false,
-  },
-])("cooperative delivery uses safe native steering or queues for $provider", (scenario) =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project-example");
-    const threadId = ThreadId.make("thread-example");
-    const messageId = MessageId.make("pause-message-example");
-    const activeRunId = RunId.make("active-run-example");
-    const queuedRunId = RunId.make("queued-run-example");
-    const providerThreadId = ProviderThreadId.make("provider-thread-example");
-    const providerSessionId = ProviderSessionId.make("provider-session-example");
-    const activeAttemptId = RunAttemptId.make("attempt-example");
-    const commands: Array<OrchestrationV2Command> = [];
-    const projection = () => {
-      const queued = commands.some(
-        (command) =>
-          command.type === "message.dispatch" &&
-          command.dispatchMode?.type === "queue_after_active",
-      );
-      return {
-        thread: {
-          id: threadId,
-          projectId,
-          deletedAt: null,
-          archivedAt: null,
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
-        },
-        runs: [
-          { id: activeRunId, status: "running", activeAttemptId, providerThreadId, ordinal: 1 },
-          ...(queued ? [{ id: queuedRunId, status: "queued", ordinal: 2 }] : []),
-        ],
-        providerTurns: [{ runAttemptId: activeAttemptId, status: "running" }],
-        providerThreads: [{ id: providerThreadId, providerSessionId }],
-        providerSessions:
-          scenario.provider === "missing-session"
-            ? []
-            : [
-                {
-                  id: providerSessionId,
-                  capabilities: {
-                    turns: {
-                      supportsActiveSteering: scenario.active,
-                      supportsStrictActiveSteering: scenario.strict,
-                      activeSteeringInterruptsTools: scenario.interruptsTools,
-                    },
-                  },
-                },
-              ],
-        messages: [{ id: messageId, runId: queued ? queuedRunId : activeRunId }],
-        turnItems: queued ? [] : [{ type: "user_message", messageId, inputIntent: "steering" }],
-      } as unknown as OrchestrationV2ThreadProjection;
-    };
-    const testLayer = ThreadManagementService.layer.pipe(
-      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-      Layer.provide(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadRecords: () => Effect.sync(projection),
-          dispatch: (command) =>
-            Effect.sync(() => {
-              commands.push(command as OrchestrationV2Command);
-              return { sequence: 1, storedEvents: [] };
-            }),
-        }),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
-      Effect.provide(testLayer),
-    );
-    const sent = yield* service.sendToThread({
-      projectId,
-      threadId,
-      messageId,
-      commandId: CommandId.make("pause-command-example"),
-      text: "pause to go offline",
-      attachments: [],
-      mode: "cooperative",
-      createdBy: "user",
-      creationSource: "server",
-    });
-    expect(commands).toHaveLength(1);
-    expect(commands[0]).toMatchObject({
-      type: "message.dispatch",
-      dispatchMode: scenario.native
-        ? { type: "steer_active_native", targetRunId: activeRunId }
-        : { type: "queue_after_active" },
-    });
-    expect(sent.delivery).toBe(scenario.native ? "steered" : "queued");
-  }),
-);
-
-const layerReceiptsTest = CommandReceiptStore.layer.pipe(
-  Layer.provide(SqlitePersistence.layerMemory),
-);

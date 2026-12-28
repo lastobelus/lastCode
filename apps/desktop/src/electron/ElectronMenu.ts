@@ -6,6 +6,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+import {
+  observeNativeMenuSelections,
+  popupWithOwnerActivity,
+} from "../window/DesktopOwnerActivity.ts";
 
 export interface ElectronMenuTemplateInput {
   readonly window: Electron.BrowserWindow;
@@ -58,7 +62,9 @@ export const make = Effect.gen(function* () {
     setApplicationMenu: Effect.fn("ElectronMenu.setApplicationMenu")(function (template) {
       return Effect.try({
         try: () => {
-          Electron.Menu.setApplicationMenu(Electron.Menu.buildFromTemplate([...template]));
+          Electron.Menu.setApplicationMenu(
+            Electron.Menu.buildFromTemplate(observeNativeMenuSelections(template)),
+          );
         },
         catch: (cause) =>
           new ElectronMenuOperationError({
@@ -75,11 +81,14 @@ export const make = Effect.gen(function* () {
         ? Effect.void
         : Effect.try({
             try: () =>
-              Electron.Menu.buildFromTemplate([...input.template]).popup({
-                window: input.window,
-                ...(input.frame ? { frame: input.frame } : {}),
-                ...(Option.isSome(input.source) ? { sourceType: input.source.value } : {}),
-              }),
+              popupWithOwnerActivity(
+                Electron.Menu.buildFromTemplate(observeNativeMenuSelections(input.template)),
+                {
+                  window: input.window,
+                  ...(input.frame ? { frame: input.frame } : {}),
+                  ...(Option.isSome(input.source) ? { sourceType: input.source.value } : {}),
+                },
+              ),
             catch: (cause) =>
               new ElectronMenuOperationError({
                 operation: "popup-template",

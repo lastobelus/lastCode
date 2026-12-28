@@ -10,6 +10,7 @@ import {
   type RunId,
   type TurnItemId,
   ThreadId,
+  type CommandId,
 } from "@t3tools/contracts/baseSchemas";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
@@ -22,16 +23,16 @@ import type * as Atom from "effect/reactivity/Atom";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { createContext, type MouseEvent, type ReactNode } from "react";
-import { type LegendListRef } from "@legendapp/list/react";
+import type { LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
-import { type ChatFileAttachment } from "../../types";
+import type { ChatFileAttachment } from "../../types";
 import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
-import { type AssistantCitationTarget } from "./AssistantCitationSource";
-import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
-import { type TimestampFormat } from "@t3tools/contracts/settings";
+import type { AssistantCitationTarget } from "./AssistantCitationSource";
+import type { MessagesTimelineRow, WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
-import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import type { HandoffTimelineRun } from "./V2LifecycleRow";
 
 /**
  * Where an expanded row reads an item's detail and a command's output. The owner's rows read them
@@ -65,6 +66,7 @@ export interface TimelineRowSharedState {
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
   readAloudEnabled: boolean;
+  deferredWorkThreadRef: ScopedThreadRef | null;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
@@ -112,7 +114,8 @@ export interface TimelineRowSharedState {
   onToggleWorkEntry: (anchorKey: string) => void;
   onCancelWorktreeSetup: (() => void) | null;
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
-  onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
+  retryableEmptyWorkspacePreparationFailureId?: CommandId | null;
+  onRetryWorkspacePreparation: ((runId: RunId | null, failureCommandId?: CommandId) => void) | null;
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;

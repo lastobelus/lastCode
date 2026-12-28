@@ -13,9 +13,13 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { getLocale, mSource, msg, plural, part } from "gt-react";
-
 import type { MessageResolver } from "../i18n/messages";
 import { reuseProvidersIgnoringCheckedAt } from "../state/serverProviders.logic";
+export {
+  getProviderUpdateRunOutcome,
+  type ProviderUpdateRun,
+  type ProviderUpdateRunOutcome,
+} from "@t3tools/client-runtime/provider-update-all";
 
 export type ProviderUpdateSidebarPillTone = "loading" | "warning" | "error" | "success";
 

@@ -1,3 +1,4 @@
+import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { fileBasename } from "@t3tools/shared/path";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -10,7 +11,6 @@ import type { MessageResolver } from "../../i18n/messages";
 
 import {
   isAbsolutePath,
-  resolveFileLinkPath,
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
@@ -35,13 +35,19 @@ export function resolveFileChipTarget(
 ): FileChipTarget | null {
   const presentation = resolveMarkdownLinkPresentation(href);
   if (presentation.kind !== "file") return null;
-  const path = resolveFileLinkPath(workspaceRoot, presentation.path, homeDirectory);
-  if (path === null) return null;
+  let path = presentation.path;
+  if (/^~(?:[\\/]|$)/.test(path)) {
+    if (!workspaceRoot || path.length < 2) return null;
+    const home = resolvePathLinkTarget(path.slice(0, 2), workspaceRoot, homeDirectory);
+    if (!isAbsolutePath(home)) return null;
+    // The link presentation has already decoded the filename and removed its position.
+    path = resolveWorkspaceFilePath(home, path.slice(2));
+  }
   const relativePath = resolveWorkspaceRelativeFilePath(workspaceRoot, path);
   const fullPath = isAbsolutePath(path)
     ? path
-    : workspaceRoot && relativePath
-      ? resolveWorkspaceFilePath(workspaceRoot, relativePath)
+    : workspaceRoot
+      ? resolveWorkspaceFilePath(workspaceRoot, relativePath ?? path)
       : undefined;
   if (!fullPath && !relativePath) return null;
   return {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixtures exercise Git's commit and rename behavior.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixtures exercise Git's commit and rename behavior.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

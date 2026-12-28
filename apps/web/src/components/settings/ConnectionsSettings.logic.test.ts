@@ -19,6 +19,9 @@ describe("isServerNetworkAccessible", () => {
 describe("resolveLocalVersionStatusLabel", () => {
   const baseState: DesktopUpdateState = {
     enabled: true,
+    source: "hosted",
+    localBuildProgress: null,
+    localBuildFailure: null,
     channel: "latest",
     status: "up-to-date",
     currentVersion: "0.1.16",

@@ -16,6 +16,22 @@ export interface LastCodeInstallableTag {
 export const LASTCODE_CHECKPOINT_TAG_PREFIX = "lastcode/checkpoint/";
 export const LASTCODE_REVISION_TAG_PREFIX = "lastcode/revision/";
 
+export function compareNightlyTags(left: NightlyTag, right: NightlyTag): number {
+  if (left.major !== right.major) return left.major - right.major;
+  if (left.minor !== right.minor) return left.minor - right.minor;
+  if (left.patch !== right.patch) return left.patch - right.patch;
+  if (left.date !== right.date) return left.date - right.date;
+  return left.runNumber - right.runNumber;
+}
+
+export function compareLastCodeInstallableTags(
+  left: LastCodeInstallableTag,
+  right: LastCodeInstallableTag,
+): number {
+  const nightlyOrder = compareNightlyTags(left.nightly, right.nightly);
+  return nightlyOrder === 0 ? left.revision - right.revision : nightlyOrder;
+}
+
 export function parseNightlyTag(tag: string): NightlyTag | undefined {
   const match = /^v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)$/.exec(tag);
   if (!match) return undefined;

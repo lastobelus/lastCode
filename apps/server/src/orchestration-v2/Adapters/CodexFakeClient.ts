@@ -665,5 +665,6 @@ export const codexRpcError = (method: string, code: number, message: string, dat
     code,
     errorMessage: message,
     method,
+    operation: "receive-response",
     ...(data === undefined ? {} : { data }),
   });

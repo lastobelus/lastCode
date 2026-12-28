@@ -21,7 +21,7 @@ const KNOWN_BAILOUTS: Record<string, string> = {
   "src/features/threads/ThreadArrangementSheet.tsx": "ref read during render",
   "src/features/voice-input/useVoiceInputController.ts": "ref read during render",
   "src/native/T3ComposerEditor.ios.tsx": "ref read during render",
-  "src/native/T3ComposerEditor.native.tsx": "ref read during render",
+  "src/native/useNativeComposerRevision.ts": "ref read during render",
 };
 
 const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recursive: true })
@@ -185,7 +185,10 @@ describe("React Compiler coverage", () => {
   // ThreadFeed render rebuilt the feed and handed LegendList a new data array.
   it("caches the thread feed derivation", () => {
     expect(
-      compilerCachedCalls("src/features/threads/ThreadFeed.tsx", "deriveThreadFeedPresentation"),
+      compilerCachedCalls(
+        "src/features/threads/useThreadFeedPresentation.ts",
+        "deriveThreadFeedPresentation",
+      ),
     ).toEqual([true]);
   });
 

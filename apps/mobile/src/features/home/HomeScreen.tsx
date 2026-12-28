@@ -9,7 +9,6 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
-
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -20,9 +19,9 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
-import {
-  type EnvironmentProject,
-  type EnvironmentThreadShell,
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
@@ -55,7 +54,6 @@ import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeS
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { cn } from "../../lib/cn";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -145,6 +143,8 @@ import {
   useThreadListSelection,
   type BulkThreadListHandlers,
 } from "../threads/ThreadListSelectionBar";
+import { useTagSidebar } from "../lastcode/thread-tags/TagSidebar";
+import { threadShellIsVisible } from "@t3tools/client-runtime/state/models";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
@@ -158,6 +158,7 @@ interface HomeScreenProps {
   readonly onOpenThread: OpenThread;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly orderCandidates?: ReadonlyArray<EnvironmentThreadShell> | undefined;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly catalogState: WorkspaceState;
   readonly environments: ReadonlyArray<
@@ -434,6 +435,13 @@ export function HomeScreen(props: HomeScreenProps) {
     pickableProjectGroups(projectScopes),
     projectScopeKey,
   );
+  const tagSidebar = useTagSidebar(
+    scopedProjectGroup === null
+      ? searchEnvironmentIds.map((environmentId) => ({ environmentId }))
+      : scopedProjectGroup.projectRefs,
+    props.onSelectThread,
+    props.searchQuery,
+  );
   const projectDisplayNameByKey = useMemo(
     () => homeProjectDisplayNamesByKey(projects, projectScopes),
     [projects, projectScopes],
@@ -519,6 +527,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
+    persistenceEnvironmentIds,
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
@@ -555,6 +564,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledFailed,
   } = useThreadList({
     threads: props.threads,
+    orderCandidates: props.orderCandidates,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -626,7 +636,7 @@ export function HomeScreen(props: HomeScreenProps) {
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
   const hasAnyThreads =
-    props.threads.some((thread) => thread.archivedAt === null) ||
+    props.threads.some(threadShellIsVisible) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
     (boringSidebarEnabled &&
@@ -641,7 +651,10 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const listMounted =
+    !tagSidebar.active &&
+    hasAnyThreads &&
+    (Platform.OS !== "android" || threadListItems.length > 0);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -666,6 +679,7 @@ export function HomeScreen(props: HomeScreenProps) {
     homeListItems,
     props.visible &&
       !hasSearchQuery &&
+      !tagSidebar.active &&
       (searchMode === undefined || searchMode === "resting") &&
       pendingOrder === null &&
       activeNewTask === null &&
@@ -676,7 +690,7 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
-    props.visible && tabActive,
+    props.visible && tabActive && !tagSidebar.active,
     selectThread,
     props.onSelectPendingTask,
   );
@@ -892,6 +906,7 @@ export function HomeScreen(props: HomeScreenProps) {
         triageOnly={rowPermissions.triageOnly}
         canShareWithGuest={rowPermissions.canShareWithGuest}
         canMoveThreads={rowPermissions.canMoveThreads}
+        persistenceSupported={persistenceEnvironmentIds.has(thread.environmentId)}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
@@ -1053,6 +1068,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const listHeader = (
     <>
       {topSpacer}
+      {tagSidebar.control}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -1122,6 +1138,13 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
+  if (tagSidebar.active)
+    return (
+      <View className={containerClassName}>
+        <ScreenContent surface="screen">{tagSidebar.results(listHeader)}</ScreenContent>
+      </View>
+    );
+
   if (Platform.OS === "android" && threadListItems.length === 0) {
     return (
       <View className={containerClassName}>
@@ -1131,6 +1154,7 @@ export function HomeScreen(props: HomeScreenProps) {
               className="flex-1 items-center justify-center px-4"
               style={{ paddingBottom: insets.bottom }}
             >
+              {tagSidebar.control}
               {listEmpty}
             </View>
             {recentSearchesOverlay}

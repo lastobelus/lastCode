@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Guarded merge intentionally invokes host Git processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Guarded merge intentionally invokes host Git processes.
 import * as NodeChildProcess from "node:child_process";
 
 import {
@@ -57,18 +57,13 @@ function carryGroup(commit: string, message: string): CarryReplayGroup {
   }
   if (!trailers.group) {
     throw new Error(
-      `Commit ${commit} must have exactly one Carry-Group trailer (${CARRY_REPLAY_GROUPS.join(", ")}). Prepare the reviewed source commits before merging.`,
+      `Commit ${commit} must have exactly one Carry-Group trailer (${CARRY_REPLAY_GROUPS.join(", ")}).`,
     );
   }
   return trailers.group;
 }
 
-export function validateCarrySourceRange(
-  repoRoot: string,
-  pullRequestNumber: number,
-  base: string,
-  head: string,
-): CarrySourceDelivery {
+export function assertCarrySourceRange(repoRoot: string, base: string, head: string): void {
   if (!/^[0-9a-f]{40}$/u.test(base) || !/^[0-9a-f]{40}$/u.test(head))
     throw new Error("Carry source retention requires exact reviewed base and head commits.");
   if (!gitSucceeds(repoRoot, ["merge-base", "--is-ancestor", base, head]))
@@ -84,9 +79,37 @@ export function validateCarrySourceRange(
       throw new Error(
         `Commit ${commit} is not single-parent; prepare a linear reviewed source range.`,
       );
-    carryGroup(commit, git(repoRoot, ["show", "-s", "--format=%B", commit]));
+    const message = git(repoRoot, ["show", "-s", "--format=%B", commit]);
+    try {
+      carryGroup(commit, message);
+    } catch (error) {
+      const edit =
+        commit === head
+          ? "Edit its message with `git commit --amend`."
+          : `Run \`git rebase -i ${base}\` and mark ${commit.slice(0, 12)} as reword to edit its message.`;
+      throw new Error(`${error instanceof Error ? error.message : String(error)} ${edit}`, {
+        cause: error,
+      });
+    }
   }
-  return { base, head, ref: carrySourceRef(pullRequestNumber, head) };
+}
+
+export function validateCarrySourceRange(
+  repoRoot: string,
+  pullRequestNumber: number | undefined,
+  base: string,
+  head: string,
+): CarrySourceDelivery {
+  assertCarrySourceRange(repoRoot, base, head);
+  return {
+    base,
+    head,
+    // The local check writes this ref only inside the disposable compilation repository.
+    ref:
+      pullRequestNumber === undefined
+        ? `refs/lastcode/carry-sources/preflight/${head}`
+        : carrySourceRef(pullRequestNumber, head),
+  };
 }
 
 export function preserveCarrySource(repoRoot: string, source: CarrySourceDelivery): void {

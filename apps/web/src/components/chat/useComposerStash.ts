@@ -15,6 +15,7 @@ import {
   type ComposerThreadDraftState,
   type PersistedComposerFileAttachment,
   type PersistedComposerImageAttachment,
+  composerDraftHasUserContent,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -32,7 +33,6 @@ import {
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
-import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
@@ -45,6 +45,8 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
+import { replyContextMatchesThread } from "~/lastcode/openDocket/OpenDocketReply";
+import { draftOpenAsk } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 import {
   asKnownContextRecord,
   isResponseContextRecord,
@@ -340,17 +342,19 @@ export function useComposerStash(input: {
       });
     }
 
+    const currentDraft = getComposerDraft(composerDraftTarget);
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
-    // A reply only makes sense in the thread that holds the response, and one already pending wins.
+    // A stashed reply can replace a selection with no message of its own.
     const stashedReply = entry.records?.find(isResponseContextRecord);
     if (
       stashedReply &&
-      !getComposerDraft(composerDraftTarget)?.replyTo &&
       typeof composerDraftTarget !== "string" &&
-      stashedReply.citation.threadId === composerDraftTarget.threadId &&
-      stashedReply.citation.environmentId === composerDraftTarget.environmentId
+      replyContextMatchesThread(stashedReply, composerDraftTarget) &&
+      (!currentDraft?.replyTo ||
+        (draftOpenAsk(composerDraftTarget, currentDraft.replyTo) !== null &&
+          !composerDraftHasUserContent(currentDraft)))
     ) {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }
@@ -375,7 +379,7 @@ export function useComposerStash(input: {
     if (promptChanged) {
       promptRef.current = nextPrompt;
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
+      setComposerCursor(nextPrompt.length);
       setComposerTrigger(null);
     }
 
@@ -467,7 +471,7 @@ export function useComposerStash(input: {
       if (chipFreePrompt !== promptRef.current) {
         promptRef.current = chipFreePrompt;
         setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
-        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        setComposerCursor(chipFreePrompt.length);
         promptChanged = true;
       }
       const unrestoredUploads = [
@@ -508,9 +512,7 @@ export function useComposerStash(input: {
         const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
         if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
           promptRef.current = restoredFilePrompt;
-          setComposerCursor(
-            collapseExpandedComposerCursor(restoredFilePrompt, restoredFilePrompt.length),
-          );
+          setComposerCursor(restoredFilePrompt.length);
           setComposerTrigger(null);
           promptChanged = true;
         }
@@ -563,7 +565,7 @@ export function useComposerStash(input: {
       if (chipFreePrompt !== promptRef.current) {
         promptRef.current = chipFreePrompt;
         setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
-        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        setComposerCursor(chipFreePrompt.length);
         promptChanged = true;
       }
     }

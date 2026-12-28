@@ -9,7 +9,6 @@ import {
   deriveResumableRunId,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
   type ProviderDrivers,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -68,9 +67,6 @@ export const selectPendingRequests = (structure: ThreadStructure | null) =>
 
 export const selectStopRequestedRunIds = (structure: ThreadStructure | null) =>
   stopRequestedRunIds(structure);
-
-export const selectPendingBackgroundTasks = (structure: ThreadStructure | null) =>
-  deriveThreadPendingBackgroundTasks(structure);
 
 export const selectRetryableWorkspacePreparationRunIds = (structure: ThreadStructure | null) =>
   [...workspacePreparationRetryRunIds(structure?.runs ?? [], structure?.turnItems ?? [])].join(

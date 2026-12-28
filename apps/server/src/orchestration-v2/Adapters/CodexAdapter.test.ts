@@ -2,6 +2,9 @@ import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Layer from "effect/Layer";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -47,7 +50,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -5714,7 +5716,13 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       );
       const awaited = yield* awaitTaskUpdate(harness, thread, 1, beforeWait);
       assert.deepEqual(awaited.providerThread.pendingBackgroundTasks, [
-        { taskId: "bg-cmd", kind: "command", description: BG_COMMAND, awaited: true },
+        {
+          taskId: "bg-cmd",
+          kind: "command",
+          description: BG_COMMAND,
+          awaited: true,
+          runId: turn.runId,
+        },
       ]);
       yield* Deferred.succeed(rootCanSettle, undefined);
       yield* turn.awaitTerminal();
@@ -5733,6 +5741,9 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         (event) =>
           event.turnItem.type === "command_execution" && event.turnItem.status === "completed",
       );
+      // The adapter-only harness records the barrier without running its durable callback.
+      const barrier = yield* harness.awaitEventOf("events.barrier");
+      yield* barrier.after;
       yield* Queue.take(continuationSignal);
       const commands = harness
         .eventsOf("turn_item.updated")
@@ -6449,7 +6460,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           commandId: CommandId.make("start-background-stop-untracked"),
           threadId,
           messageId: MessageId.make("message:background-stop-untracked"),
-          text: BG_PROMPT,
+          text: "Start the sleep in the background and reply STARTED.",
           attachments: [],
           createdBy: "user",
           creationSource: "web",
@@ -6505,6 +6516,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                   settings: DEFAULT_CODEX_SETTINGS,
                   environment: {},
                   clientFactory: { open: () => Effect.succeed(fake.client) },
+                  sampleUsage: { record: () => Effect.void },
                   digest: yield* Digest.Digest,
                   fileSystem: yield* FileSystem.FileSystem,
                   idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -8882,6 +8894,7 @@ describe("CodexAdapter file-change approval paths", () => {
       Effect.gen(function* () {
         const { harness, thread } = yield* openCodexHarness({
           scenario: "file-approval-paths",
+          runtimePolicy: { runtimeMode: "approval-required" },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
@@ -8930,7 +8943,10 @@ describe("CodexAdapter file-change approval paths", () => {
         const turn = yield* thread.startTurn("Edit files.");
         const seen: Array<OrchestrationV2RuntimeRequest> = [];
         for (let i = 0; i < 3; i++) {
-          const req = yield* turn.awaitRequest((r) => !seen.some((s) => s.id === r.id));
+          const req = yield* harness.awaitRequest(
+            (request) =>
+              request.status === "pending" && !seen.some((prior) => prior.id === request.id),
+          );
           seen.push(req);
           yield* turn.respond({ requestId: req.id, decision: "accept" });
         }
@@ -9048,6 +9064,7 @@ describe("CodexAdapter file-change approval paths", () => {
         }));
         const { harness, thread } = yield* openCodexHarness({
           scenario: "approval-scope-and-entries",
+          runtimePolicy: { runtimeMode: "approval-required" },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
@@ -9116,7 +9133,10 @@ describe("CodexAdapter file-change approval paths", () => {
         const turn = yield* thread.startTurn("Approve.");
         const seen: Array<OrchestrationV2RuntimeRequest> = [];
         for (let i = 0; i < 5; i++) {
-          const req = yield* turn.awaitRequest((r) => !seen.some((s) => s.id === r.id));
+          const req = yield* harness.awaitRequest(
+            (request) =>
+              request.status === "pending" && !seen.some((prior) => prior.id === request.id),
+          );
           seen.push(req);
           yield* turn.respond({ requestId: req.id, decision: "accept" });
         }

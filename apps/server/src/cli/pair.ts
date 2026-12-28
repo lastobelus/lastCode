@@ -529,6 +529,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       localPort: localTarget.localPort,
       servePort: input.servePort,
       replaceVerifiedHandler,
+      allowSharedPortRoot: existing._tag === "path-not-mounted",
       ...(localTarget.localHost !== undefined ? { localHost: localTarget.localHost } : {}),
     }).pipe(
       Effect.mapError((cause: TailscaleServeError) => {

@@ -14,6 +14,7 @@ import * as Command from "effect/cli/Command";
 import * as CliError from "effect/cli/CliError";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import packageJson from "../package.json" with { type: "json" };
 import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import type { appCommand } from "./cli/app.ts";
@@ -28,6 +29,7 @@ import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
+import type { repairThreadCreatorsCommand } from "./cli/repairThreadCreators.ts";
 import type { serveCommand, startCommand } from "./cli/serverCommand.ts";
 import { sharedServerCommandFlags } from "./cli/serverFlags.ts";
 import type { serviceCommand } from "./cli/service.ts";
@@ -51,11 +53,8 @@ import {
   trustSystemCertificates,
 } from "./outboundHttp.ts";
 
-const layerCliRuntime = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
-  NetService.layer,
-  FetchHttpClient.layer,
+const layerCliRuntime = Layer.mergeAll(NetService.layer, ManagedPolicy.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
 const connectPublicConfigMissingMessage =
@@ -149,6 +148,7 @@ type LoadedCliSubcommand =
   | typeof themeCommand
   | typeof traceCommand
   | typeof doctorCommand
+  | typeof repairThreadCreatorsCommand
   | typeof policyCommand
   | typeof triageCommand
   | typeof connectCommand
@@ -232,7 +232,7 @@ function makeSubcommandEntries(
     },
     {
       name: "thread",
-      description: "Start, message, and read threads on the running server.",
+      description: "Inspect, start, and message LastCode threads.",
       load: () => import("./cli/thread.ts").then((m) => m.threadCommand),
     },
     {
@@ -323,6 +323,12 @@ function makeSubcommandEntries(
       load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
     },
     {
+      name: "repair-thread-creators",
+      unlisted: true,
+      load: () =>
+        import("./cli/repairThreadCreators.ts").then((m) => m.repairThreadCreatorsCommand),
+    },
+    {
       name: "policy",
       description: "Inspect the administrator's managed policy.",
       load: () => import("./cli/policy.ts").then((m) => m.policyCommand),
@@ -330,7 +336,7 @@ function makeSubcommandEntries(
     {
       name: "triage",
       description:
-        "Investigate a T3 Code problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
+        "Investigate a LastCode problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
       load: () => import("./cli/triage.ts").then((m) => m.triageCommand),
     },
     cloudEnabled

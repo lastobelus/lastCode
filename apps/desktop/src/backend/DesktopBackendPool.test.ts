@@ -39,9 +39,12 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 
-// These backends use synthetic PIDs; never spawn the native recovery worker against them.
-vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
-  make: () => ({ track: async () => undefined }),
+// Keep the real recovery worker away from the pool fixture's fake backend PIDs.
+vi.mock(import("./DesktopBackendRecoveryProcess.ts"), () => ({
+  make: () => ({
+    track: async () => undefined,
+    recover: async () => {},
+  }),
 }));
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.

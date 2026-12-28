@@ -277,6 +277,30 @@ it.effect("closing the provider stops a probed Codex during or after the probe",
   }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
 );
 
+it.effect("keeps quota retryable when a signed-in Codex health check cannot read its route", () =>
+  Effect.gen(function* () {
+    const status = yield* checkCodexProviderStatus(
+      defaultCodexSettings,
+      () =>
+        Effect.succeed({
+          account: {
+            account: { type: "chatgpt", email: "a@example.com", planType: "pro" },
+            requiresOpenaiAuth: true,
+          },
+          version: "0.0.0",
+          models: [],
+          skills: [],
+        }),
+      {},
+      undefined,
+      true,
+    );
+
+    assert.strictEqual(status.auth.status, "authenticated");
+    assert.strictEqual(status.usageLimits?.unavailable?.reason, "probeFailed");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it("maps current Codex model capability fields", () => {
   const capabilities = mapCodexModelCapabilities({
     additionalSpeedTiers: [],
@@ -425,8 +449,8 @@ it("reports native quota only for an OpenAI login on a native route", () => {
     ["openai base url", chatgpt, true, { openai_base_url: "https://chatgpt.com/x" }, true],
     ["openai proxy url", chatgpt, true, { openai_base_url: "https://proxy.example.com" }, false],
     ["custom provider", chatgpt, true, hub, false],
-    ["unknown provider id", chatgpt, true, { model_provider: "missing" }, false],
-    ["unreadable config", chatgpt, true, null, false],
+    ["unknown provider id", chatgpt, true, { model_provider: "missing" }, undefined],
+    ["unreadable config", chatgpt, true, null, undefined],
     ["login not required", chatgpt, false, {}, false],
     ["api key", { type: "apiKey" }, true, {}, false],
   ] as const;

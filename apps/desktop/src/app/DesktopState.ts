@@ -26,8 +26,6 @@ export class DesktopState extends Context.Service<
     readonly closeToTray: Ref.Ref<boolean>;
     /** Set by DesktopTray, which depends on the window that runs this before it hides on Linux. */
     readonly restoreTrayIcon: Ref.Ref<Effect.Effect<void>>;
-    /** An install has committed and closed its windows; its quit already warned about running work. */
-    readonly installQuitCommitted: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
@@ -40,7 +38,6 @@ const make = Effect.all({
   canInstallUpdates: Ref.make(false),
   closeToTray: Ref.make(false),
   restoreTrayIcon: Ref.make<Effect.Effect<void>>(Effect.void),
-  installQuitCommitted: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
 });

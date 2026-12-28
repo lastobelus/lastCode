@@ -22,6 +22,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as LaunchNoticeService from "./LaunchNoticeService.lastcode.ts";
 import * as LaunchNotices from "./LaunchNotices.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 
@@ -109,7 +110,7 @@ it.effect(
 
       const waiting = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
-        yield* (yield* LaunchNotices.LaunchNotices).watch({
+        yield* (yield* LaunchNoticeService.LaunchNotices).watch({
           callerId,
           environmentId: EnvironmentId.make("env-linked"),
           threadId,

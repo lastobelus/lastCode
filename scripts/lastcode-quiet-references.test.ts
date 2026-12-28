@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test builds disposable Git repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- This test builds disposable Git repositories.
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

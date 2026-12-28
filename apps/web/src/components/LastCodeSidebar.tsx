@@ -9,7 +9,7 @@ export default function LastCodeSidebar() {
     <LastCodeThreadActionsProvider>
       <SidebarChromeHeader isElectron={isElectron} />
       <LastCodeSidebarContent />
-      <SidebarChromeFooter />
+      <SidebarChromeFooter isElectron={isElectron} />
     </LastCodeThreadActionsProvider>
   );
 }

@@ -7,6 +7,7 @@ import {
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import * as Dialog from "../../components/ui/Dialog";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -87,9 +88,10 @@ import {
   useComposerPullRequestSearch,
   useThreadSearch,
 } from "../../state/queries";
-import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
+import { useEnvironments } from "../../state/environments";
+import { useEnvironmentsWithScope } from "../../state/session";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
@@ -358,7 +360,6 @@ export function useComposerCommandMenu({
   readonly threadShells?: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects?: ReadonlyArray<ComposerProjectCandidate>;
   readonly environments?: ReadonlyArray<ComposerEnvironmentCandidate>;
-  /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
   readonly linkedEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly currentThreadId?: ThreadId | null;
   readonly projectCwd: string | null;
@@ -391,8 +392,6 @@ export function useComposerCommandMenu({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),
   }));
-  // Thread mentions rank by recency as of when the composer mounted.
-  const [now] = useState(() => Date.now());
   const insertedSelection = useComposerDraftSelection(ownerKey, draftMessage);
   const selection = resolveComposerMenuSelection({
     draftMessage,
@@ -476,12 +475,55 @@ export function useComposerCommandMenu({
     cwd: trigger?.kind === "path" ? projectCwd : null,
     query: trigger?.kind === "path" ? pathQuery : null,
   });
-  // Mounts older settled threads matching the mention, here and on linked machines, which shells
-  // may leave out.
-  const threadSearch = useThreadSearch(
-    trigger?.kind === "path" && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
+  const { environments: environmentCatalog } = useEnvironments();
+  const canReadEnvironment = useEnvironmentsWithScope(
+    environmentCatalog,
+    AuthOrchestrationReadScope,
+  );
+  const destinationSupportsReferences = environmentCatalog.some(
+    (environment) =>
+      environment.environmentId === environmentId &&
+      environment.connection.phase === "connected" &&
+      environment.serverConfig?.environment.capabilities.universalThreadReferences === true,
+  );
+  const mentionSources = environmentCatalog.filter(
+    (environment) =>
+      environment.connection.phase === "connected" &&
+      canReadEnvironment.has(environment.environmentId) &&
+      environment.serverConfig?.environment.capabilities.universalThreadReferences === true &&
+      (environment.environmentId === environmentId || destinationSupportsReferences),
+  );
+  const allowedThreadEnvironments = new Set(
+    environmentCatalog
+      .filter(
+        (environment) =>
+          environment.connection.phase === "connected" &&
+          canReadEnvironment.has(environment.environmentId) &&
+          (environment.environmentId === environmentId ||
+            (destinationSupportsReferences &&
+              environment.serverConfig?.environment.capabilities.universalThreadReferences ===
+                true)),
+      )
+      .map((environment) => environment.environmentId),
+  );
+  const environmentLabels = new Map(
+    environmentCatalog.map(
+      (environment) => [environment.environmentId, environment.label] as const,
+    ),
+  );
+  const mentionSearch = useThreadSearch(
+    trigger?.kind === "path" ? mentionSources.map(({ environmentId: id }) => id) : [],
     pathQuery,
-    { titlesOnly: true },
+    {
+      mode: "thread-mention",
+      titlesOnly: true,
+      environmentLabels: Object.fromEntries(environmentLabels),
+    },
+  );
+  const hasUnsearchedEnvironments = environmentCatalog.some(
+    (environment) =>
+      environment.entry.enabled &&
+      !mentionSources.some((source) => source.environmentId === environment.environmentId),
   );
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId,
@@ -653,11 +695,12 @@ export function useComposerCommandMenu({
             {
               shells: threadShells,
               environmentId,
-              linkedEnvironments,
-              excludeThreadId: currentThreadId,
+              allowedEnvironmentIds: allowedThreadEnvironments,
+              environmentLabels,
+              excludeThread:
+                currentThreadId === null ? null : { environmentId, threadId: currentThreadId },
+              candidates: mentionSearch.mentionCandidates ?? [],
               query: pathQuery,
-              now,
-              threadOpens,
             },
             messages,
           )
@@ -700,11 +743,7 @@ export function useComposerCommandMenu({
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,
     results,
-    // Found threads reach `threadShells` only by the time their search has settled.
-    isPending:
-      pathSearch.isPending ||
-      threadSearch.isPending ||
-      (threadSearch.query !== "" && !threadSearch.isSettled),
+    isPending: pathSearch.isPending || mentionSearch.isPending,
   });
   if (settledTrigger !== trigger) {
     setPreviousMenu(
@@ -854,13 +893,7 @@ export function useComposerCommandMenu({
     }
     if (item.type === "thread") {
       if (!ownerKey || active.kind !== "path") return;
-      const shell = threadShells.find(
-        (candidate) =>
-          candidate.environmentId === item.thread.environmentId &&
-          candidate.id === item.thread.threadId,
-      );
-      if (!shell) return;
-      const record = threadContextRecord(item.thread, shell.title);
+      const record = threadContextRecord(item.thread, item.label);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
@@ -985,13 +1018,23 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
+      trigger?.kind === "pull-request"
+        ? pullRequestSearch.isPending
+        : pathSearch.isPending || mentionSearch.isPending,
     error:
       trigger?.kind === "pull-request"
         ? pullRequestProjectId === null || pullRequestRepository === null
           ? gt`Pull requests are unavailable for this project.`
           : pullRequestSearch.error
-        : null,
+        : trigger?.kind === "path" && trigger.query.trim().length > 0
+          ? trigger.query.trim().length < 2
+            ? gt`Type at least two characters to search more threads.`
+            : hasUnsearchedEnvironments || (mentionSearch.mentionFailures?.length ?? 0) > 0
+              ? gt`Some environments could not be searched. Results may be incomplete.`
+              : mentionSearch.mentionsTruncated
+                ? gt`More threads match than can be shown. Keep typing to narrow the results.`
+                : null
+          : null,
     onSelect,
   };
 }

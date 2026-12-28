@@ -1,3 +1,22 @@
+import * as NodeURL from "node:url";
+
+export const CATALOG_ORDER_CHECK = {
+  kind: "command",
+  label: "Check upstream i18n catalog order",
+  command: "vp",
+  // Historical candidates can predate the guard. Use the tooling checkout's script.
+  args: [
+    "exec",
+    "node",
+    NodeURL.fileURLToPath(new URL("../lastcode-i18n-order.ts", import.meta.url)),
+  ],
+} as const;
+
+export const pinnedCatalogOrderCheck = (upstreamCommit: string) => ({
+  ...CATALOG_ORDER_CHECK,
+  args: [...CATALOG_ORDER_CHECK.args, "--upstream", upstreamCommit],
+});
+
 export const PUBLICATION_CHECKS = [
   {
     kind: "command",
@@ -17,4 +36,5 @@ export const PUBLICATION_CHECKS = [
     command: "vp",
     args: ["run", "--filter", "t3", "generate", "--check"],
   },
+  CATALOG_ORDER_CHECK,
 ] as const;

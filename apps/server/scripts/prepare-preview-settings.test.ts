@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Filesystem fixtures exercise the standalone preview preparation adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- Filesystem fixtures exercise the standalone preview preparation adapter.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

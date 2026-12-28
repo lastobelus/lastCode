@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native identity fixtures exercise exact-file deletion and durable protection.
+// oxlint-disable effecttsgo/node-builtin-import -- Native identity fixtures exercise exact-file deletion and durable protection.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

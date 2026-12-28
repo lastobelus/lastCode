@@ -35,6 +35,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -51,10 +52,11 @@ const layerCatalog = AcpRegistrySupport.layerFromHost.pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
 );
-const layerNpmAgentHost = Layer.merge(TestProviderHost.layer(), ProcessRunner.layer).pipe(
-  Layer.provideMerge(NodeServices.layer),
-  Layer.provideMerge(NodeCrypto.layer),
-);
+const layerNpmAgentHost = Layer.mergeAll(
+  TestProviderHost.layer(),
+  ProcessRunner.layer,
+  WorkspaceAcquisitionTestkit.layer,
+).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
 const npmAgentRegistry = {
   version: "1.0.0",
   agents: [

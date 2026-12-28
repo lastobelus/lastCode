@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Completed-tree fixture regeneration.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Completed-tree fixture regeneration.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -89,7 +89,7 @@ if (
   process.argv[1] &&
   NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url)
 ) {
-  const fixtures = new URL("../src/orchestration-v2/testkit/fixtures/", import.meta.url);
+  const fixtures = new URL("../testkit/fixtures/", import.meta.url);
   for (const entry of NodeFS.readdirSync(fixtures, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const file = new URL(`${entry.name}/muse_transcript.ndjson`, fixtures);

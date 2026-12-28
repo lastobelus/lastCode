@@ -1,5 +1,5 @@
 // A project bound to a standalone tracker (Linear) in settings lists it beside its git host's.
-// References outside the project's own repositories (upstream and fork) may be read on the host,
+// References outside the project's issue scopes may be read on the same host,
 // but every write must pass through requireWritable.
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -56,7 +56,6 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
-
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import {
   type ListSlice,
@@ -67,6 +66,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
@@ -133,9 +133,9 @@ interface SupportedProject extends ProjectTrackerBinding {
  * provider kind. A fork reads its upstream and its own repository.
  */
 function resolveGitHostBindings(
-  project: OrchestrationProjectShell,
+  identity: RepositoryIdentity | null,
 ): ReadonlyArray<ProjectTrackerBinding> {
-  return sourceControlDefinitions.issueBindings(project.repositoryIdentity).map((binding) => ({
+  return sourceControlDefinitions.issueBindings(identity).map((binding) => ({
     ...binding,
     tracker: IssueTrackerKind.make(binding.tracker),
     accountId: null,
@@ -271,7 +271,9 @@ export class IssueService extends Context.Service<
   }
 >()("t3/issue/IssueService") {}
 
-const make = Effect.gen(function* () {
+type GitHostIdentitySelector = (identity: RepositoryIdentity | null) => RepositoryIdentity | null;
+
+const make = Effect.fnUntraced(function* (selectGitHostIdentity: GitHostIdentitySelector) {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -322,7 +324,7 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
         ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+        ...resolveGitHostBindings(selectGitHostIdentity(repositoryIdentity)),
       ]),
     );
 
@@ -1150,4 +1152,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(IssueService, make);
+export const layerWithGitHostIdentity = (selectGitHostIdentity: GitHostIdentitySelector) =>
+  Layer.effect(IssueService, make(selectGitHostIdentity));
+
+export const layer = layerWithGitHostIdentity((identity) => identity);

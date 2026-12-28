@@ -1,11 +1,12 @@
 import * as Atom from "effect/reactivity/Atom";
-
 import { appAtomRegistry } from "./atom-registry";
+import type { MessageResolver } from "../i18n/messages";
 
 interface ThreadComposerError {
   readonly message: string;
   readonly messageId: string | null;
   readonly blockedByBackgroundWork: boolean;
+  readonly resolveMessage?: (resolve: MessageResolver) => string;
 }
 
 /** Draining can fail after navigation away; retain errors per thread until dismissed, retried, or delivered. */
@@ -18,10 +19,16 @@ export function setThreadComposerError(
   message: string,
   messageId: string | null = null,
   blockedByBackgroundWork = false,
+  resolveMessage?: (resolve: MessageResolver) => string,
 ): void {
   appAtomRegistry.set(threadComposerErrorsAtom, {
     ...appAtomRegistry.get(threadComposerErrorsAtom),
-    [threadKey]: { message, messageId, blockedByBackgroundWork },
+    [threadKey]: {
+      message,
+      messageId,
+      blockedByBackgroundWork,
+      ...(resolveMessage ? { resolveMessage } : {}),
+    },
   });
 }
 

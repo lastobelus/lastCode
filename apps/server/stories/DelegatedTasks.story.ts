@@ -79,6 +79,7 @@ describe("Spec: Delegated Completion Delivery", () => {
     const child = Thread.ref("settled-followup-child");
     const peer = Thread.ref("settled-followup-peer");
     return story(
+      Story.when(Thread.create(peer)),
       Story.runningTurn(parent, "delegate a build"),
       Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
       Story.turnStarts(child, /build it/),
@@ -427,12 +428,18 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       // Child queues a follow-up on its own thread before finishing step 1.
-      Story.when(Thread.queue(child, "step 2")),
+      Story.when(
+        Thread.queue(child, "step 2", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: child,
+        }),
+      ),
       Story.emit(Provider.assistantMessage(child, "INTERMEDIATE_STEP_1")),
       Story.emit(Provider.turnCompleted(child)),
 
       // Step 2 starts on child; parent's delegated task is still running (not settled on step 1).
-      Story.turnStarts(child, "step 2"),
+      Story.turnStarts(child, /\n\nstep 2$/),
       Story.projection(parent, (p) => {
         assert.notEqual(p.subagents[0]?.status, "completed");
       }),
@@ -1182,6 +1189,8 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       const id = sender.replaceAll(" ", "-");
       const parent = Thread.ref(`followup-parent-${id}`);
       const child = Thread.ref(`followup-child-${id}`);
+      const peer = Thread.ref(`followup-peer-${id}`);
+      const followupPrompt = "clear the old copies";
       const from =
         sender === "the user"
           ? {}
@@ -1198,8 +1207,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             : {
                 createdBy: "agent" as const,
                 creationSource: "mcp" as const,
-                senderThreadId:
-                  sender === "the parent" ? parent : Thread.ref(`followup-peer-${id}`),
+                senderThreadId: sender === "the parent" ? parent : peer,
               };
       return noContinueStory(
         Story.runningTurn(parent, "delegate a build"),
@@ -1209,13 +1217,22 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "BUILT")),
         Story.emit(Provider.turnCompleted(child)),
         Story.turnStarts(parent, /BUILT/),
+        ...(sender === "another child"
+          ? [
+              Story.when(Thread.delegate(parent, "check the build", { as: peer })),
+              Story.turnStarts(peer, /check the build/),
+            ]
+          : []),
         Story.emit(Provider.turnCompleted(parent)),
-        Story.when(Thread.send(child, "clear the old copies", from)),
+        Story.when(Thread.send(child, followupPrompt, from)),
         Story.turnStarts(child, /clear the old copies/),
         // The parent still shows the child's work while it runs.
         Story.projection(parent, (p) => {
-          assert.lengthOf(p.subagents, 2);
-          assert.equal(p.subagents[1]?.status, "running");
+          assert.lengthOf(p.subagents, sender === "another child" ? 3 : 2);
+          assert.equal(
+            p.subagents.find((task) => task.prompt === followupPrompt)?.status,
+            "running",
+          );
         }),
         Story.emit(Provider.assistantMessage(child, "CLEARED")),
         Story.emit(Provider.turnCompleted(child)),
@@ -1224,9 +1241,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           : []),
         Story.runs(parent, ["completed", "completed", ...(wakes ? ["completed" as const] : [])]),
         Story.projection(parent, (p) => {
-          assert.equal(p.subagents[1]?.status, "completed");
-          assert.equal(p.subagents[1]?.result, "CLEARED");
-          assert.equal(p.subagents[1]?.completionDelivery?.state, wakes ? "delivered" : "disposed");
+          const followup = p.subagents.find((task) => task.prompt === followupPrompt);
+          assert.equal(followup?.status, "completed");
+          assert.equal(followup?.result, "CLEARED");
+          assert.equal(followup?.completionDelivery?.state, wakes ? "delivered" : "disposed");
         }),
       );
     },
@@ -1239,6 +1257,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       const child = Thread.ref("followup-stopped-child");
       const peer = Thread.ref("followup-stopped-peer");
       return noContinueStory(
+        Story.when(Thread.create(peer)),
         Story.runningTurn(parent, "delegate a build"),
         Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
         Story.turnStarts(child, /build it/),
@@ -1295,8 +1314,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   it.effect("[#65934] the parent's steer into a peer's follow-up wakes the parent", () => {
     const parent = Thread.ref("followup-steered-parent");
     const child = Thread.ref("followup-steered-child");
+    const peer = Thread.ref("followup-steered-peer");
     const agent = { createdBy: "agent", creationSource: "mcp" } as const;
     return noContinueStory(
+      Story.when(Thread.create(peer)),
       Story.runningTurn(parent, "delegate a build"),
       Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
       Story.turnStarts(child, /build it/),
@@ -1305,12 +1326,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /BUILT/),
       Story.emit(Provider.turnCompleted(parent)),
-      Story.when(
-        Thread.send(child, "peer check", {
-          ...agent,
-          senderThreadId: Thread.ref("followup-steered-peer"),
-        }),
-      ),
+      Story.when(Thread.send(child, "peer check", { ...agent, senderThreadId: peer })),
       Story.turnStarts(child, /peer check/),
       Story.when(Thread.steer(child, "also lint", { ...agent, senderThreadId: parent })),
       Story.call(Provider.steerTurn, { threadId: child }),

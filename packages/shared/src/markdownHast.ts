@@ -194,9 +194,11 @@ function normalizeLocalFileHref(href: string): string {
   const keepsHref = !prefix || CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols.href.includes(prefix);
   const file = !keepsHref && parseMarkdownFileLink(href);
   if (file) {
-    // The parser reads `src\a.ts:3` and `~\a.md:3` with `/`; behind `./` the `\` would stay literal.
+    // The parser treats a backslash as a separator only when the path needs it to parse.
     const slashed = href.replace(/^[^:]+/, (path) => path.replace(/\\|%5c/gi, "/"));
-    return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
+    if (slashed !== href && !/\\|%5c/i.test(file.path)) return slashed;
+    // Hide the position colons from the sanitizer without turning a bare name into an explicit path.
+    return href.replace(/^[^?#]+/, (path) => path.replaceAll(":", "%3A"));
   }
   try {
     const url = new URL(href);

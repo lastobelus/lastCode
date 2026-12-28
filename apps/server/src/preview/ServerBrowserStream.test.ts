@@ -107,14 +107,21 @@ const mutations = [
 ];
 
 it.effect.each([
-  { hasOperateScope: false, interactive: true },
-  { hasOperateScope: true, interactive: true },
-  { hasOperateScope: true, interactive: false },
-])("streams frames and acks while gating page mutations (%s)", ({ hasOperateScope, interactive }) =>
+  { operateScope: undefined, interactive: true },
+  { operateScope: AuthOrchestrationOperateScope, interactive: true },
+  { operateScope: AuthPreviewOperateScope, interactive: true },
+  { operateScope: AuthPreviewOperateScope, interactive: false },
+])("streams frames and acks while gating page mutations (%s)", ({ operateScope, interactive }) =>
   Effect.gen(function* () {
-    const canOperate = hasOperateScope && interactive;
-    const scopes = hasOperateScope
-      ? [AuthOrchestrationReadScope, AuthPreviewOperateScope]
+    const canReportAppearance = operateScope === AuthPreviewOperateScope;
+    const canOperate = canReportAppearance && interactive;
+    const appearanceReport = { type: "appearance", appearance: "light" };
+    const expectedInputs = [
+      ...(canOperate ? [...mutations, null] : []),
+      ...(canReportAppearance ? [appearanceReport] : []),
+    ];
+    const scopes = operateScope
+      ? [AuthOrchestrationReadScope, operateScope]
       : [AuthOrchestrationReadScope];
     const inputs: unknown[] = [];
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
@@ -140,7 +147,7 @@ it.effect.each([
             setFrameCap: () => Effect.void,
             input: (message) =>
               Effect.sync(() => {
-                if (inputs.push(message) > mutations.length) delivered.resolve();
+                if (inputs.push(message) === expectedInputs.length) delivered.resolve();
               }),
           };
         }),
@@ -158,7 +165,7 @@ it.effect.each([
     const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
     const { ticket } = yield* issueMediaTicket(auth, scopes);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}${interactive ? "" : "&interactive=false"}`;
+    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}&appearance=dark${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
     const socket = yield* Effect.acquireRelease(
       Effect.sync(() => new WebSocket(`${origin}${resource}`)),
@@ -180,18 +187,19 @@ it.effect.each([
       if (frames.length === 2) return received.resolve();
       for (const message of mutations) socket.send(JSON.stringify(message));
       socket.send("malformed input");
+      socket.send(JSON.stringify(appearanceReport));
       socket.send(JSON.stringify({ type: "ack" }));
     });
     // The second frame waits for the ack that follows every mutation: a barrier without sleeps.
     yield* Effect.promise(() => received.promise);
     // Input is forked, so a viewer allowed to operate also waits for the last of it.
-    if (canOperate) yield* Effect.promise(() => delivered.promise);
+    if (expectedInputs.length > 0) yield* Effect.promise(() => delivered.promise);
     expect(frames).toEqual([frame, frame]);
     expect(viewports).toEqual([
       { type: "frameCapSupported" },
       { type: "viewport", width: 1280, height: 800 },
     ]);
-    expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
+    expect(inputs).toEqual(expectedInputs);
     expect(attachments).toEqual([
       {
         threadId: "thread",
@@ -200,6 +208,7 @@ it.effect.each([
         maxHeight: 800,
         quality: 70,
         canOperate,
+        ...(canReportAppearance ? { appearance: "dark" } : {}),
       },
     ]);
   }),
@@ -338,8 +347,9 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
 );
 
 it.effect.each([
-  { authenticated: true, status: 403 },
-  { authenticated: false, status: 401 },
+  { scopes: [], status: 403 },
+  { scopes: [AuthPreviewOperateScope], status: 403 },
+  { scopes: null, status: 401 },
 ])("rejects unauthorized stream connections before attaching a viewer (%s)", (testCase) =>
   Effect.gen(function* () {
     let attachments = 0;
@@ -354,9 +364,10 @@ it.effect.each([
       },
     });
     const { auth, handler } = yield* makeWebHandler(browser);
-    const ticketParam = testCase.authenticated
-      ? `&wsTicket=${(yield* issueMediaTicket(auth, [])).ticket}`
-      : "";
+    const ticketParam =
+      testCase.scopes !== null
+        ? `&wsTicket=${(yield* issueMediaTicket(auth, testCase.scopes)).ticket}`
+        : "";
     const response = yield* Effect.promise(() =>
       handler(
         new Request(
@@ -415,7 +426,7 @@ it.effect("serves a tab's download only to an authorized session", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("passes uploaded files to the page's open picker and needs operate scope", () =>
+it.effect("passes uploaded files to the page's open picker and needs preview operate scope", () =>
   Effect.gen(function* () {
     const answers: Array<{
       chooserId: string;
@@ -459,8 +470,8 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
         );
       });
     expect((yield* upload([AuthOrchestrationReadScope], "chooser-1")).status).toBe(403);
-    expect(answers).toEqual([]);
     expect((yield* upload([AuthOrchestrationOperateScope], "chooser-1")).status).toBe(403);
+    expect(answers).toEqual([]);
     expect((yield* upload([AuthPreviewOperateScope], "chooser-1")).status).toBe(204);
     expect(
       (yield* upload([AuthPreviewOperateScope], "chooser-1", [

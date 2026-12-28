@@ -34,7 +34,7 @@ function selectOrNavigate(
   }
   if (event.shiftKey) {
     event.preventDefault();
-    selection.rangeSelectTo(threadKey, orderedThreadKeys);
+    selection.rangeSelectTo(threadKey, orderedThreadKeys, selection.anchorThreadKey);
     return;
   }
   // Modifier selection still processes every click; only plain double clicks
@@ -67,7 +67,7 @@ export function useLastCodeThreadNavigation(orderedThreadKeys: readonly string[]
     selectOrNavigate(event, threadRef, orderedThreadKeys, navigateToThread);
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
     const drops = useSidebarPendingFileDropStore.getState();
-    const dropId = drops.queuePendingFileDrop({ threadRef, files });
+    const dropId = drops.queuePendingFileDrop({ target: threadRef, files });
     const targetPathname = router.buildLocation({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),

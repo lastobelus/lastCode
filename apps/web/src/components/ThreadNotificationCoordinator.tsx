@@ -21,7 +21,6 @@ import {
   MessageCircleQuestionIcon,
   ShieldQuestionIcon,
 } from "lucide-react";
-
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform } from "../lib/utils";
@@ -47,6 +46,7 @@ import {
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
+  isUserThread,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
@@ -287,8 +287,14 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
-      getClientSettings();
+    const {
+      notificationMode,
+      inAppNotificationsEnabled,
+      notificationsOnlyWhenNeeded,
+      finishedThreadAlerts,
+    } = getClientSettings();
+    const finished = kind === "completion" || status === "failed" || status === "limited";
+    if (finished && finishedThreadAlerts === "mine" && !isUserThread(state.raw)) return;
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
       kind === "completion" &&
@@ -410,6 +416,7 @@ export function startThreadNotifications(
       const sideChat = rawThread.lineage.sideChat === true;
       if (
         !sideChat &&
+        rawThread.lineage.independent !== true &&
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,

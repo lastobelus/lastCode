@@ -125,6 +125,7 @@ import {
   threadCreated,
   turnEvents,
 } from "./TransferBudgetV2Fixture.integration.ts";
+import * as WorkspaceAcquisitionTestkit from "../src/workspace/WorkspaceAcquisition.testkit.ts";
 import { makeWireBenchmarkServicesLayer } from "./WireTransferBenchmarkLayers.integration.ts";
 import {
   WIRE_BENCHMARK_BUCKETS,
@@ -928,7 +929,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         processKillGraceMs: 1,
       }).pipe(
         Effect.provideService(SpawnExecutableResolution, (command) => command),
-        Effect.provide(ProcessRunner.layer),
+        Effect.provide(Layer.merge(ProcessRunner.layer, WorkspaceAcquisitionTestkit.layer)),
       );
 
       const telemetryNowMs = DateTime.toEpochMillis(FIXED_TIME);

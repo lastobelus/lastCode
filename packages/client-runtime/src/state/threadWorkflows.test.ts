@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
@@ -10,6 +9,7 @@ import {
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 const capabilities = (input?: {
   readonly queued?: boolean;
@@ -89,6 +89,15 @@ describe("thread workflows", () => {
     } as unknown as OrchestrationV2ThreadProjection;
 
     expect(threadSupportsProviderHandoff(projection)).toBe(true);
+    expect(
+      threadSupportsProviderHandoff({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        },
+      }),
+    ).toBe(true);
     expect(
       threadSupportsProviderHandoff({
         ...projection,

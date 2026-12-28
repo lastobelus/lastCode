@@ -5,6 +5,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { reportThreadOperationFailure } from "./lastcodeThreadOperationResult";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { getMessages, msg } from "gt-react";
 
 export type ThreadDeletionDependencies = {
   canOperate: (environmentId: EnvironmentId) => boolean;
@@ -20,15 +21,20 @@ export async function deleteLastCodeThread(
 ) {
   if (!dependencies.canOperate(threadRef.environmentId)) return;
   if (thread.persistent) {
-    warnPersistentThreadDeletion();
+    await warnPersistentThreadDeletion();
     return;
   }
+  const m = dependencies.confirmDeletion ? await getMessages() : null;
   if (
-    dependencies.confirmDeletion &&
+    m &&
     !(await dependencies.confirm(
       [
-        `Delete thread "${thread.title}"?`,
-        "This also deletes any of its subagents, including archived ones; other forks and independent threads are kept. This cannot be undone.",
+        m(msg`Delete thread "${{ title: thread.title }}"?`),
+        m(
+          msg(
+            "This also deletes any of its subagents, including archived ones; other forks and independent threads are kept. This cannot be undone.",
+          ),
+        ),
       ].join("\n"),
       { variant: "destructive" },
     ))
@@ -36,20 +42,21 @@ export async function deleteLastCodeThread(
     return;
   if (!dependencies.canOperate(threadRef.environmentId)) return;
   if (dependencies.readThread(threadRef)?.persistent === true) {
-    warnPersistentThreadDeletion();
+    await warnPersistentThreadDeletion();
     return;
   }
-  reportThreadOperationFailure(
+  await reportThreadOperationFailure(
     await dependencies.deleteThread(threadRef),
-    "Failed to delete thread",
+    msg("Failed to delete thread"),
   );
 }
-function warnPersistentThreadDeletion() {
+async function warnPersistentThreadDeletion() {
+  const m = await getMessages();
   toastManager.add(
     stackedThreadToast({
       type: "warning",
-      title: "Persistent thread not deleted",
-      description: "Disable persistence or move it to another thread first.",
+      title: m(msg("Persistent thread not deleted")),
+      description: m(msg("Disable persistence or move it to another thread first.")),
     }),
   );
 }

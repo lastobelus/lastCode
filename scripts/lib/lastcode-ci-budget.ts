@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host-side admission coordinates local subprocesses and lease files.
+// oxlint-disable effecttsgo/node-builtin-import -- Host-side admission coordinates local subprocesses and lease files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Checkpoint policy reads a repository-owned manifest.
+// oxlint-disable effecttsgo/node-builtin-import -- Checkpoint policy reads a repository-owned manifest.
 import * as NodeFS from "node:fs";
 
 export type CheckpointReplayMode = "carry" | "historical";

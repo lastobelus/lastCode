@@ -9,7 +9,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -20,8 +19,21 @@ import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import { forkParked } from "../serverActivation.ts";
+import { UpdateDrainAdmissionError } from "@t3tools/contracts/updateDrain";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
+const isDispatchError = Schema.is(OrchestratorDispatchError);
+const isAdmissionError = Schema.is(UpdateDrainAdmissionError);
+
+function admissionClosed(cause: Cause.Cause<unknown>): boolean {
+  const error = Cause.findErrorOption(cause);
+  return (
+    Option.isSome(error) && isDispatchError(error.value) && isAdmissionError(error.value.cause)
+  );
+}
 
 // The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
 function bufferedWakeText(text: string): string {
@@ -70,12 +82,13 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    type RetryKey = string | ProviderContinuationRequests.ProviderContinuationRequest;
     // The attempts of a delivery are shared by every request for it.
-    const retryAttempts = new Map<string, number>();
+    const retryAttempts = new Map<RetryKey, number>();
     const delayedRetryKeys = new Set<string>();
     const continuations = yield* KeyedLock.makeRunner<ThreadId>();
 
-    const nextRetryDelay = (key: string) => {
+    const nextRetryDelay = (key: RetryKey) => {
       const attempt = retryAttempts.get(key) ?? 0;
       retryAttempts.set(key, attempt + 1);
       return Math.min(100 * 2 ** Math.min(attempt, 6), 5_000);
@@ -180,6 +193,8 @@ export const layer = Layer.effectDiscard(
           });
           if (request.delegatedCompletion !== undefined) {
             retryAttempts.delete(delegatedCompletionRetryKey(request, request.delegatedCompletion));
+          } else {
+            retryAttempts.delete(request);
           }
           return yield* clearWake(request);
         }
@@ -280,6 +295,7 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             messageId,
             text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
+            backgroundResultContinuation: request.backgroundResultContinuation,
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",
@@ -304,6 +320,7 @@ export const layer = Layer.effectDiscard(
               }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
           }),
         );
+        retryAttempts.delete(request);
       },
     );
 
@@ -312,17 +329,32 @@ export const layer = Layer.effectDiscard(
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
-              yield* Effect.logWarning("orchestration-v2.provider-continuation.dispatch-failed", {
-                threadId: request.threadId,
-                providerThreadId: request.providerThreadId,
-                cause,
-              });
-              if (request.delegatedCompletion !== undefined) {
+              const deferred = admissionClosed(cause);
+              yield* (deferred ? Effect.logInfo : Effect.logWarning)(
+                deferred
+                  ? "orchestration-v2.provider-continuation.deferred-for-update"
+                  : "orchestration-v2.provider-continuation.dispatch-failed",
+                {
+                  threadId: request.threadId,
+                  providerThreadId: request.providerThreadId,
+                  cause,
+                },
+              );
+              if (request.delegatedCompletion !== undefined || deferred) {
                 const completion = request.delegatedCompletion;
-                const retryKey = delegatedCompletionRetryKey(request, completion);
+                const retryKey =
+                  completion === undefined
+                    ? request
+                    : delegatedCompletionRetryKey(request, completion);
                 const retryDelay = nextRetryDelay(retryKey);
                 yield* Effect.gen(function* () {
                   yield* Effect.sleep(`${retryDelay} millis`);
+                  // Keep the adapter's ownership guard on the same request. A
+                  // newer wake can supersede it while update intake is closed.
+                  if (completion === undefined) {
+                    yield* requests.offer(request);
+                    return;
+                  }
                   const projection = yield* readContinuation(request);
                   if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
                     yield* requests.offer(request);
@@ -339,8 +371,9 @@ export const layer = Layer.effectDiscard(
                   ),
                   Effect.forkScoped,
                 );
-              } else if (request.clearIfCurrent !== undefined) {
-                yield* request.clearIfCurrent();
+              } else {
+                retryAttempts.delete(request);
+                yield* request.clearIfCurrent?.() ?? Effect.void;
               }
             }),
           ),

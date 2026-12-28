@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalProcess:off
+// oxlint-disable effecttsgo/node-builtin-import -- Package launch and verification use Node host APIs before the application runtime starts.
 // LastCode managed module: packaged server runtime
 
 import { extractFile } from "@electron/asar";

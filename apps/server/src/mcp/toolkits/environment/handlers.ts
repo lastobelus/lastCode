@@ -1,5 +1,4 @@
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
-
 import type {
   McpServerConfig,
   McpServerProjectOverride,
@@ -21,8 +20,13 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller, unavailable } from "../../threadAccess.ts";
+import { readCaller, unavailable, type Caller } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
+import { readEnvironmentCapacity } from "../../capacityRead.ts";
+import * as PromptSnippets from "../../../promptSnippets/PromptSnippets.ts";
+import type { EnvironmentPauseError } from "@t3tools/contracts/environmentPause";
+import * as EnvironmentPause from "../../../environment/EnvironmentPause.ts";
+import { EnvironmentPauseCaller } from "../../../environment/EnvironmentPauseActivity.ts";
 
 function cutInstructions(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);
@@ -41,6 +45,7 @@ export function preferences(settings: ServerSettings) {
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
     environmentName,
+    capacityMode: settings.capacityMode,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
@@ -272,7 +277,9 @@ const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
 
 const machine = Effect.gen(function* () {
-  const hostResources = yield* HostResources.HostResources;
+  const service = yield* Effect.serviceOption(HostResources.HostResources);
+  if (Option.isNone(service)) return undefined;
+  const hostResources = service.value;
   const [snapshot, pressure] = yield* Effect.all([hostResources.read, hostResources.readPressure], {
     concurrency: "unbounded",
   });
@@ -306,18 +313,107 @@ const access = Effect.gen(function* () {
     });
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
+const pauseFailure = (error: EnvironmentPauseError) =>
+  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+const pauseCaller = ({ caller, scope }: Caller) =>
+  scope.thread === undefined || caller === undefined
+    ? null
+    : {
+        threadId: scope.thread.threadId,
+        runId: scope.thread.execution?.runId ?? caller.activeRunId,
+        providerSessionId: scope.thread.providerSessionId,
+      };
+const pauseWrite = (operation: "start" | "retry" | "resume") =>
+  McpToolAccess.writesEnvironment((_input, check) =>
+    Effect.gen(function* () {
+      const context = yield* access;
+      yield* check;
+      const pause = yield* EnvironmentPause.EnvironmentPause;
+      // Fanout dispatch acquires each recipient's lock, including the caller's.
+      return yield* pause[operation].pipe(
+        Effect.provideService(EnvironmentPauseCaller, pauseCaller(context)),
+        Effect.mapError(pauseFailure),
+      );
+    }),
+  );
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_environment_read: McpToolAccess.reads(() =>
+  prompt_snippets_save: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      yield* access;
+      yield* check;
+      return yield* (yield* PromptSnippets.PromptSnippets)
+        .save(input)
+        .pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  prompt_snippets_restore: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      yield* access;
+      yield* check;
+      yield* (yield* PromptSnippets.PromptSnippets)
+        .restore(input)
+        .pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  prompt_snippets_dismiss: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      yield* access;
+      yield* check;
+      yield* (yield* PromptSnippets.PromptSnippets)
+        .dismiss(input)
+        .pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  prompt_snippets_list: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      yield* access;
+      return yield* (yield* PromptSnippets.PromptSnippets).list;
+    }),
+  ),
+  prompt_snippets_discover: McpToolAccess.writesEnvironment((_input, check) =>
+    Effect.gen(function* () {
+      yield* access;
+      yield* check;
+      return yield* (yield* PromptSnippets.PromptSnippets)
+        .discover()
+        .pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  prompt_snippets_record_use: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      yield* access;
+      yield* check;
+      yield* (yield* PromptSnippets.PromptSnippets)
+        .recordUse(input)
+        .pipe(Effect.mapError(unavailable));
+    }),
+  ),
+  t3_environment_pause_status: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const context = yield* access;
+      const pause = yield* EnvironmentPause.EnvironmentPause;
+      return yield* pause.status.pipe(
+        Effect.provideService(EnvironmentPauseCaller, pauseCaller(context)),
+        Effect.mapError(pauseFailure),
+      );
+    }),
+  ),
+  t3_environment_pause_start: pauseWrite("start"),
+  t3_environment_pause_retry: pauseWrite("retry"),
+  t3_environment_pause_resume: pauseWrite("resume"),
+  t3_environment_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      const load = yield* machine;
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
-        machine: yield* machine,
+        ...(load === undefined ? {} : { machine: load }),
+        capacity: yield* readEnvironmentCapacity(input.includeLinked),
       };
     }),
   ),

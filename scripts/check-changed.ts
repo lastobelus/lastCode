@@ -2,7 +2,7 @@
 // Runs CI's fast checks for this branch's changes: format of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, lint and type check of the
 // affected packages and their dependents, the test files beside the changed files, and
-// the cross-file checks those miss (agent context budget, React Compiler
+// the cross-file checks those miss (MCP tool registration, React Compiler
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
@@ -47,13 +47,18 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
   checkpointRecoveryStepTimeoutSeconds,
+  checkpointRecoveryTestBatches,
+  checkpointRecoveryTestEnvironment,
   checkpointReplayTestScope,
   checkpointServerImporterTests,
+  runCheckpointMigrationPreflight,
   runCheckpointRecoveryTests,
+  runCheckpointServiceTests,
 } from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { collectCheckOutput, preserveStepOutput } from "./check-changed-output.ts";
 import { catalogOrderMergeBase, isTranslationCatalog } from "./lastcode-i18n-order.ts";
+import { parseLastCodeInstallableTag } from "./lib/lastcode-installable-tag.ts";
 
 const GiB = 1024 ** 3;
 
@@ -433,10 +438,42 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read files without importing them directly.
+// Cross-file behavior that adjacent test discovery would otherwise miss.
 export const crossFileTests = (files: ReadonlyArray<string>) => [
+  ...(files.some(
+    (file) =>
+      file.startsWith("apps/server/src/threadReadAuthority/") ||
+      [
+        "apps/server/src/orchestration-v2/EventSink.ts",
+        "apps/server/src/orchestration-v2/ThreadMessageIntake.ts",
+        "packages/shared/src/composerContextReferences.ts",
+      ].includes(file),
+  )
+    ? [
+        "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+        "apps/server/src/mcp/ThreadCommunication.delegate-completion.lastcode.test.ts",
+      ]
+    : []),
   ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
+    : []),
+  ...(files.includes("apps/server/src/persistence/Migrations.ts")
+    ? ["apps/server/src/persistence/reconcileV2PreviewMigration.test.ts"]
+    : []),
+  ...(files.some((file) => file.startsWith("scripts/lastcode-checkpoint/"))
+    ? ["scripts/lastcode-checkpoint.test.ts"]
+    : []),
+  ...(files.some((file) =>
+    [
+      "scripts/lastcode-checkpoint-lifecycle.fixture.ts",
+      "scripts/lastcode-checkpoint-supervisor.mjs",
+      "scripts/lastcode-checkpoint/validation.ts",
+      "scripts/lastcode-local-ci.ts",
+      "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
+      "scripts/lib/lastcode-ci-workspace-test.ts",
+    ].includes(file),
+  )
+    ? ["scripts/lastcode-checkpoint-lifecycle.test.ts"]
     : []),
   ...(files.some((file) =>
     [
@@ -457,6 +494,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly candidate: Option.Option<string>;
   readonly checkpointRecoveryFiles: Option.Option<string>;
   readonly onto: Option.Option<string>;
+  readonly checkpointServiceNode: Option.Option<string>;
+  readonly checkpointCiSource: Option.Option<string>;
+  readonly checkpointInstallableTag: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
   readonly timeout: Option.Option<number>;
   readonly compact: boolean;
@@ -465,7 +505,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
+  const recovery = Option.isSome(input.checkpointRecoveryFiles);
+  const root = recovery
+    ? (yield* git(yield* HostProcess.WorkingDirectory, ["rev-parse", "--show-toplevel"]))
+        .toString()
+        .replace(/\r?\n$/u, "")
+    : yield* path.fromFileUrl(new URL("..", import.meta.url));
   const inRoot = (file: string) => path.join(root, file);
 
   // macOS counts its file cache as used, so available memory there would
@@ -479,7 +524,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
       ),
   );
-  const recovery = Option.isSome(input.checkpointRecoveryFiles);
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
     () => (recovery ? checkpointRecoveryStepTimeoutSeconds : 900),
@@ -487,6 +531,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   if (!recovery && Option.isSome(input.onto)) {
     return yield* Effect.fail("check:changed: --onto requires --checkpoint-recovery-files.");
+  }
+  if (
+    !recovery &&
+    [input.checkpointServiceNode, input.checkpointCiSource, input.checkpointInstallableTag].some(
+      Option.isSome,
+    )
+  ) {
+    return yield* Effect.fail(
+      "check:changed: checkpoint service runtime flags require --checkpoint-recovery-files.",
+    );
   }
   if (recovery && [input.ref, input.candidate].some(Option.isSome)) {
     return yield* Effect.fail(
@@ -671,11 +725,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? (recoveryOnto ?? (yield* catalogOrderMergeBase(root)))
       : undefined;
     if (catalogUpstream) keyHash.update(`catalog-order\0${catalogUpstream}\0`);
-    keyHash.update(
-      recovery
-        ? `checkpoint-recovery\0${recoveryHead}\0${recoveryOnto}\0${recoveryFiles.join("\0")}\0`
-        : "changed\0",
-    );
+    keyHash.update("changed\0");
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -687,9 +737,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     Effect.scoped(
       Effect.gen(function* () {
         const [command, commandArgs] = vitePlusCommand(args, platform);
-        if (recovery && args[0] === "test") {
-          return yield* runCheckpointRecoveryTests(cwd, command, commandArgs, env);
-        }
         const handle = yield* spawner.spawn(
           ChildProcess.make(command, commandArgs, {
             cwd,
@@ -714,32 +761,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     weight: concurrency,
   };
 
-  let snapshot = yield* inputSnapshot;
+  // A passing recovery run cannot attest to tools that may have changed outside the checkout.
+  let snapshot = recovery ? undefined : yield* inputSnapshot;
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
-  // A missing or unreadable cache is a miss, never a failure.
-  const cached = yield* fs
-    .readFileString(cachePath)
-    .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
-  if (Option.isSome(cached) && cached.value.key === snapshot.key) {
-    if (recoveryHead) {
-      // A clean Git diff can hide on-disk formatting drift outside the repair list.
-      const [result] = yield* runSteps([recoveryCheck], {
-        concurrency,
-        timeoutSeconds,
-        compact: input.compact,
-      });
-      yield* assertRepairCandidate(root, recoveryHead);
-      if (result?.outcome !== "pass") {
-        if (input.compact && result?.logPath) yield* Console.log(`  Full log: ${result.logPath}`);
-        return false;
-      }
-      yield* Console.log("Repository format and lint passed. Reusing scoped checks.\n");
-    } else {
+  if (snapshot) {
+    const cached = yield* fs
+      .readFileString(cachePath)
+      .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
+    if (Option.isSome(cached) && cached.value.key === snapshot.key) {
       yield* Console.log("Nothing changed since the last passing run.\n");
+      for (const line of cached.value.summary) yield* Console.log(line);
+      yield* Console.log("  cache: hit");
+      return true;
     }
-    for (const line of cached.value.summary) yield* Console.log(line);
-    yield* Console.log("  cache: hit");
-    return true;
   }
 
   // Format changed files before taking the cache baseline and building the check plan so any
@@ -758,7 +792,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         { concurrency: 1, timeoutSeconds, compact: input.compact },
       );
       if (formatted.every((result) => result.outcome === "pass")) {
-        snapshot = yield* inputSnapshot;
+        if (snapshot) snapshot = yield* inputSnapshot;
         files = yield* listChangedFiles;
         if (files.length === 0) {
           yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -772,7 +806,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
   const code = present.filter((file) => CODE.test(file));
-  const packages = readWorkspace();
+  const packages = readWorkspace(root);
   const { affected, outputs } = decide(files, packages, false);
 
   // Changed test files, and the test files beside a changed source file
@@ -878,12 +912,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     return pattern.length > 0 ? [{ test, names, pattern }] : [];
   });
 
-  // knip:check cannot be scoped to a package. Any code change can leave a file,
-  // export, or dependency unused (removing the last import of a helper does), so
-  // it runs whenever code or a manifest changes. It reparses only what changed
-  // since its last run in this checkout. Full CI runs it for checkpoint recoveries.
+  // Any code or manifest change can leave unused code elsewhere in the repo.
+  // Recovery checks the whole replay because its repair list omits clean merges.
   const runKnip =
-    !recovery &&
+    recovery ||
     files.some(
       (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
     );
@@ -967,7 +999,123 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
         ];
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
-  const { catalogUpstream } = snapshot;
+  const catalogUpstream =
+    snapshot?.catalogUpstream ??
+    (recoveryOnto && files.some(isTranslationCatalog) ? recoveryOnto : undefined);
+  const recoveryTestSteps: Array<Step<FileSystem.FileSystem | Path.Path>> = [];
+  if (recoveryHead && recoveryOnto) {
+    const installableTag = Option.getOrUndefined(input.checkpointInstallableTag);
+    const target = installableTag && parseLastCodeInstallableTag(installableTag);
+    if (!target) {
+      return yield* Effect.fail(
+        "check:changed: pass --checkpoint-installable-tag with the planned LastCode checkpoint or revision tag.",
+      );
+    }
+    const nightlyCommit = (yield* git(root, [
+      "rev-parse",
+      "--verify",
+      `refs/tags/${target.nightly.tag}^{commit}`,
+    ]))
+      .toString()
+      .trim();
+    if (nightlyCommit !== recoveryOnto) {
+      return yield* Effect.fail(
+        `check:changed: upstream nightly ${target.nightly.tag} differs from the pinned --onto commit ${recoveryOnto}.`,
+      );
+    }
+    const serviceNode = Option.getOrUndefined(input.checkpointServiceNode);
+    if (!serviceNode || !path.isAbsolute(serviceNode)) {
+      return yield* Effect.fail(
+        "check:changed: pass --checkpoint-service-node with the absolute Node executable used by the checkpoint supervisor.",
+      );
+    }
+    const ciRef = Option.getOrElse(
+      input.checkpointCiSource,
+      () => "refs/remotes/origin/lastcode/main",
+    );
+    const ciSource = (yield* git(root, [
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      `${ciRef}^{commit}`,
+    ]))
+      .toString()
+      .trim();
+    const manifest = yield* git(root, ["show", `${ciSource}:package.json`]);
+    const runtime = yield* checkpointRecoveryTestEnvironment(
+      root,
+      serviceNode,
+      manifest.toString(),
+    );
+    yield* Console.log(
+      `Checkpoint supervisor Node ${runtime.serviceVersion}; Full CI test Node ${runtime.toolingVersion} from ${ciSource.slice(0, 12)}.`,
+    );
+    const publication = yield* runSteps(
+      [
+        {
+          name: "installable migrations",
+          ...preserveStepOutput(
+            root,
+            Effect.scoped(
+              runCheckpointMigrationPreflight(
+                (args) => git(root, args),
+                root,
+                ciSource,
+                recoveryHead,
+                recoveryOnto,
+                target.tag,
+                { ...runtime.env, ...env },
+              ),
+            ).pipe(
+              Effect.catch((error) =>
+                Effect.succeed({
+                  ok: false,
+                  output: typeof error === "string" ? error : error.message,
+                }),
+              ),
+            ),
+          ),
+        },
+      ],
+      { concurrency: 1, timeoutSeconds, compact: input.compact },
+    );
+    if (publication.some(({ outcome }) => outcome !== "pass")) return false;
+    preResults.push(...publication);
+    const serviceStep = (name: string, command: string, args: ReadonlyArray<string>) => ({
+      name,
+      ...preserveStepOutput(
+        root,
+        Effect.scoped(
+          runCheckpointServiceTests(root, command, args, { ...runtime.env, ...env }),
+        ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message }))),
+      ),
+      serial: true,
+    });
+    const { tasks, remaining } = yield* checkpointRecoveryTestBatches(root, vitestTests);
+    for (const task of tasks) {
+      recoveryTestSteps.push(serviceStep(task.name, "vp", task.args));
+    }
+    if (nodeTests.length > 0) {
+      recoveryTestSteps.push(
+        serviceStep(`node --test (${nodeTests.length} files)`, "node", ["--test", ...nodeTests]),
+      );
+    }
+    if (remaining.length > 0) {
+      const shell = yield* HostProcess.Environment;
+      const [command, args] = vitePlusCommand(
+        ["test", "run", "--passWithNoTests", ...remaining],
+        platform,
+      );
+      recoveryTestSteps.push({
+        name: `test (${remaining.length} files)`,
+        ...preserveStepOutput(
+          root,
+          runCheckpointRecoveryTests(root, command, args, { ...shell, ...env }),
+        ),
+        serial: true,
+      });
+    }
+  }
 
   const steps: Array<Step<FileSystem.FileSystem | Path.Path>> = [
     ...(runPatchCheck
@@ -1025,7 +1173,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0
+    ...recoveryTestSteps,
+    ...(!recovery && vitestTests.length > 0
       ? [
           {
             ...command(`test (${vitestTests.length} files)`, [
@@ -1038,7 +1187,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(nodeTests.length > 0
+    ...(!recovery && nodeTests.length > 0
       ? [
           command(`node --test (${nodeTests.length} files)`, [
             "exec",
@@ -1103,6 +1252,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (repair) yield* assertRepairCandidate(root, repair.candidate);
   if (recoveryHead) yield* assertRepairCandidate(root, recoveryHead);
   if (results.some((result) => result.outcome !== "pass")) return false;
+  if (!snapshot) return true;
   // Recompute after a passing run so edits made during it are never cached as passing.
   const after = yield* inputSnapshot;
   if (after.key !== snapshot.key) {
@@ -1147,12 +1297,28 @@ export const checkChangedCommand = Command.make(
     ),
     checkpointRecoveryFiles: Flag.String("checkpoint-recovery-files").pipe(
       Flag.withDescription(
-        "Completed checkpoint replay: newline-delimited conflict/repair paths for affected typechecks and neighboring tests, plus repository-wide format and lint before Full CI.",
+        "Completed checkpoint replay: newline-delimited conflict/repair paths for neighboring tests, plus repository-wide format, lint and type checks before Full CI.",
       ),
       Flag.optional,
     ),
     onto: Flag.String("onto").pipe(
       Flag.withDescription("Replay upstream commit; required with --checkpoint-recovery-files."),
+      Flag.optional,
+    ),
+    checkpointServiceNode: Flag.String("checkpoint-service-node").pipe(
+      Flag.withDescription("Absolute Node executable used by the installed checkpoint supervisor."),
+      Flag.optional,
+    ),
+    checkpointCiSource: Flag.String("checkpoint-ci-source").pipe(
+      Flag.withDescription(
+        "Source commit the service will use for Full CI and publication; defaults to origin/lastcode/main.",
+      ),
+      Flag.optional,
+    ),
+    checkpointInstallableTag: Flag.String("checkpoint-installable-tag").pipe(
+      Flag.withDescription(
+        "Planned LastCode checkpoint or revision tag; required with --checkpoint-recovery-files.",
+      ),
       Flag.optional,
     ),
     concurrency: Flag.Int("concurrency").pipe(

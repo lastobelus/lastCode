@@ -8,6 +8,13 @@ import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import {
+  preserveUsageWindowReset,
+  reconcileUsageProbe,
+  retainLocalUsageProbe,
+  windowObservedAt,
+} from "./usageLimitObservations.ts";
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,
@@ -98,29 +105,45 @@ export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
   readonly checkedAt: string;
+  readonly measured?: boolean | undefined;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    update.windows.length === 0 ||
+    previous?.needsUsageAccess ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
-  const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
+  const merged = new Map(
+    previous?.windows.map((window) => [
+      window.id,
+      window.observedAt !== undefined
+        ? window
+        : { ...window, observedAt: windowObservedAt(window, previous.checkedAt) },
+    ]),
+  );
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
   let changed = false;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
+    const observedAt = existing?.observedAt ?? previous?.checkedAt ?? input.checkedAt;
+    if (existing && Date.parse(observedAt) > Date.parse(input.checkedAt)) continue;
     const next: ServerProviderUsageWindow = {
-      ...window,
+      ...preserveUsageWindowReset(window, existing, input.checkedAt),
       usedPercent: clampPercent(window.usedPercent),
-      ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
-        ? { resetsAt: existing.resetsAt }
-        : {}),
       ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    if (existing === undefined || !usageWindowEquals(existing, next)) {
-      updateTimes.set(next, input.checkedAt);
-      merged.set(window.id, next);
+    if (
+      existing === undefined ||
+      !usageWindowEquals(existing, next) ||
+      (input.measured && Date.parse(observedAt) < Date.parse(input.checkedAt))
+    ) {
+      const observed = { ...next, observedAt: input.checkedAt };
+      updateTimes.set(observed, input.checkedAt);
+      merged.set(window.id, observed);
       changed = true;
     }
   }
@@ -129,15 +152,32 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  const failure =
+    previous?.lastProbeFailedAt ??
+    (previous?.unavailable?.reason === "probeFailed" ? previous.checkedAt : undefined);
+  const limits = retainLocalUsageProbe(
+    {
+      ...makeUsageLimits({
+        checkedAt:
+          previous && Date.parse(previous.checkedAt) > Date.parse(input.checkedAt)
+            ? previous.checkedAt
+            : input.checkedAt,
+        windows: merged.values(),
+      }),
+      ...(previous && !previous.unavailable
+        ? { lastFullCheckedAt: previous.lastFullCheckedAt ?? previous.checkedAt }
+        : {}),
+      ...(previous?.accountKey ? { accountKey: previous.accountKey } : {}),
+      ...(failure ? { lastProbeFailedAt: failure } : {}),
+      ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+      ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+      ...(unavailable !== undefined ? { unavailable } : {}),
+    },
+    previous,
+  );
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
-  return {
-    ...limits,
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
-    ...(unavailable !== undefined ? { unavailable } : {}),
-  };
+  return limits;
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
@@ -158,6 +198,7 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
         a.providerIds.length === b.providerIds.length &&
         a.providerIds.every((id, index) => id === b.providerIds?.[index]))) &&
     a.resetsAt === b.resetsAt &&
+    a.notStarted === b.notStarted &&
     a.windowDurationMins === b.windowDurationMins
   );
 }
@@ -174,6 +215,17 @@ export function resolveUsageLimitsAfterProbe(input: {
       usageProbeTime(retainedWorkspace, "workspace") ?? retainedWorkspace.checkedAt,
     );
   }
+  if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
+    if (published.accountKey && probed.accountKey && published.accountKey !== probed.accountKey) {
+      return probed;
+    }
+    if (
+      Date.parse(published.lastProbeFailedAt ?? published.checkedAt) > Date.parse(probed.checkedAt)
+    ) {
+      return published;
+    }
+    return retainLocalUsageProbe({ ...published, lastProbeFailedAt: probed.checkedAt }, published);
+  }
   if (!published) return probed;
   const previous = probes.get(published.windows);
   if (
@@ -182,26 +234,17 @@ export function resolveUsageLimitsAfterProbe(input: {
   )
     return probed;
   if (probed?.unavailable?.reason === "probeFailed") return published;
-  if (
-    probed &&
-    !probed.unavailable &&
-    !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    // A tick during a probe only supersedes the windows it updated.
-    if (
-      previous !== undefined &&
-      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
-    ) {
-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
-      for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+  if (probed && !probed.unavailable && !probed.needsUsageAccess) {
+    const reconciled = reconcileUsageProbe(published, probed);
+    if (reconciled !== published && reconciled !== probed) {
+      probes.set(reconciled.windows, probed);
+      for (const window of reconciled.windows) {
+        if (window.observedAt && Date.parse(window.observedAt) > Date.parse(probed.checkedAt)) {
+          updateTimes.set(window, window.observedAt);
+        }
       }
-      const windows = sortWindows(merged.values());
-      probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return reconciled;
   }
   return probed;
 }

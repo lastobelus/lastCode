@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real child processes inject filesystem failures and exercise crash recovery.
+// oxlint-disable effecttsgo/node-builtin-import -- Real child processes inject filesystem failures and exercise crash recovery.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

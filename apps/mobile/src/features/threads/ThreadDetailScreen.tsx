@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { OpenDocketReadOnly } from "./OpenDocketReadOnly";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -16,6 +17,8 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Dialog from "../../components/ui/Dialog";
+import { recoverySuppressesWorking } from "@t3tools/client-runtime/state/thread-recovery";
+import { ThreadRecoveryNotice } from "./ThreadRecoveryNotice";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -236,7 +239,6 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
-import { ActionResumeNotice } from "./ActionResumeNotice";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
@@ -260,6 +262,7 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import { useLastUserMessageJump } from "./useLastUserMessageJump";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -340,6 +343,7 @@ export interface ThreadDetailScreenProps {
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
+  readonly forceQueue: boolean;
   readonly isSavingQueuedEdit: boolean;
   readonly onCancelQueuedRunEdit: () => void;
   readonly onRemoveQueuedEditAttachment: (attachmentId: string) => void;
@@ -678,9 +682,10 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
   });
-  const composerError = messages(
-    useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null,
-  );
+  const retainedComposerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey];
+  const composerError =
+    retainedComposerError?.resolveMessage?.(messages) ??
+    messages(retainedComposerError?.message ?? null);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
@@ -1021,6 +1026,7 @@ function ThreadDetailBody(
     setGoalSheetThreadKey(null);
   }
   const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
+  const suppressStaleWorking = recoverySuppressesWorking(props.selectedThread.recovery);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -1060,6 +1066,7 @@ function ThreadDetailBody(
             : null,
       };
     }
+    if (suppressStaleWorking) return null;
     if (props.activePendingApproval !== null || props.activePendingUserInput !== null) {
       return null;
     }
@@ -1460,7 +1467,30 @@ function ThreadDetailBody(
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
-  const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
+  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const lastUserMessage = useLastUserMessageJump({
+    enabled:
+      props.showContent !== false &&
+      !props.draftMode &&
+      !composerSlotHidden &&
+      !isProviderSubagent &&
+      !usageLimitsOpen &&
+      props.activePendingApproval === null &&
+      contentPresentationKind === "ready",
+    threadRef: props.selectedThreadDetailRef,
+    threadKey: selectedThreadKey,
+    paletteMessageId: jumpMessageId,
+    feed: selectedThreadFeed,
+    history: historyForJump,
+    listRef,
+  });
+  const showFloatingBand =
+    showFloatingStatus ||
+    (!questionInFlow &&
+      (showScrollToEndButton ||
+        lastUserMessage.direction !== null ||
+        lastUserMessage.jump !== null));
+  const floatingCoverageTarget = showFloatingBand ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
   const floatingControlCoverage = useDerivedValue(
     () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
     [floatingCoverageTarget],
@@ -1761,13 +1791,13 @@ function ThreadDetailBody(
   });
 
   const handleScrollToEnd = () => {
+    lastUserMessage.cancel();
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
     });
   };
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -1878,14 +1908,25 @@ function ThreadDetailBody(
     syncing: props.syncing,
     threadTitle: props.selectedThread.title,
     latestRun: props.activityRun,
-    activeWorkStartedAt: props.activeWorkStartedAt,
-    runlessWorkActive: props.runlessWorkActive ?? false,
+    activeWorkStartedAt: suppressStaleWorking ? null : props.activeWorkStartedAt,
+    runlessWorkActive: !suppressStaleWorking && (props.runlessWorkActive ?? false),
     listRef,
     freeze,
     anchorMessageId,
     openAtLastUserMessage,
     jumpToMessageId: jumpMessageLoaded ? jumpMessageId : null,
     onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
+    lastUserMessage: {
+      target: lastUserMessage.target,
+      jump: lastUserMessage.jump,
+      onDirectionChange: lastUserMessage.recordDirection,
+      onCancel: lastUserMessage.cancel,
+      keyboardInset: keyboardStickyEnabled
+        ? Math.max(0, liveKeyboardHeight - composerKeyboardOffset)
+        : 0,
+      bottomInset: questionInFlow ? 0 : controlInsets.bottom,
+      popoverInset: composerPopoverLift,
+    },
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
     keyboardOffset: composerKeyboardOffset,
     sendingWithKeyboard,
@@ -1893,7 +1934,7 @@ function ThreadDetailBody(
     contentBottomInset: questionInFlow
       ? 0
       : estimatedOverlayHeight +
-        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP),
+        (showFloatingBand ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP),
     contentMaxWidth,
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),
@@ -2080,6 +2121,8 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
+                    lastUserMessageDirection={lastUserMessage.direction}
+                    onLastUserMessagePress={lastUserMessage.start}
                     queuedCount={queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
@@ -2110,6 +2153,11 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
+                    <ThreadRecoveryNotice
+                      key={`${selectedThreadKey}:${props.selectedThread.recovery?.runId}:${props.selectedThread.recovery?.attemptId}`}
+                      thread={props.selectedThread}
+                      environmentId={props.environmentId}
+                    />
                     <View
                       // With the composer closed, the card pads the home indicator itself.
                       style={
@@ -2124,6 +2172,10 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                    />
+                    <OpenDocketReadOnly
+                      threadRef={props.selectedThreadDetailRef}
+                      keyboardVisible={isKeyboardVisible}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
@@ -2179,19 +2231,6 @@ function ThreadDetailBody(
                         <ComposerErrorNotice
                           message={composerError}
                           onDismiss={() => clearThreadComposerError(selectedThreadKey)}
-                        />
-                      </Animated.View>
-                    ) : null}
-                    {props.selectedThread.actionResume?.outcome === "running" ||
-                    props.selectedThread.actionResume?.delivery === "available" ? (
-                      <Animated.View
-                        className="shrink-0 px-4 pb-3"
-                        entering={FadeInDown.duration(220)}
-                        exiting={FadeOut.duration(140)}
-                      >
-                        <ActionResumeNotice
-                          environmentId={props.environmentId}
-                          thread={props.selectedThread}
                         />
                       </Animated.View>
                     ) : null}
@@ -2405,6 +2444,7 @@ function ThreadDetailBody(
                         }
                         canSteerActiveTurn={props.canSteerActiveTurn}
                         hidden={composerSlotHidden}
+                        forceQueue={props.forceQueue}
                         queuedEdit={
                           props.queuedRunEdit === null
                             ? null

@@ -54,7 +54,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -190,6 +190,9 @@ it.effect("keeps interactive Git slots available during background work and revi
         if (args.includes("--show-toplevel")) {
           return makeSuccessfulHandle(`.git\n${process.cwd()}\n${process.cwd()}/.git\n`);
         }
+        if (args[0] === "config" || args[0] === "for-each-ref") {
+          return makeSuccessfulHandle("");
+        }
         yield* Queue.offer(starts, args.includes("diff") ? "diff" : String(args[0]));
         return ChildProcessSpawner.makeHandle({
           ...makeSuccessfulHandle(""),
@@ -201,16 +204,20 @@ it.effect("keeps interactive Git slots available during background work and revi
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provide(layerServerConfig),
     );
-    const run = (args: ReadonlyArray<string>) =>
-      driver.execute({ operation: "test.gitLane", cwd: "/repo", args: [...args] });
-    const background = yield* Effect.forEach(
-      Array.from({ length: 12 }),
-      () => run(["background"]),
-      {
-        concurrency: "unbounded",
-      },
-    ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
-    assert.deepStrictEqual(yield* Queue.takeN(starts, 2), ["background", "background"]);
+    const start = (lane: "background" | "foreground", count: number) =>
+      Effect.forEach(Array.from({ length: count }), () =>
+        driver
+          .execute({ operation: "test.gitLane", cwd: "/repo", args: [lane] })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, lane === "background"),
+            Effect.forkChild({ startImmediately: true }),
+          ),
+      );
+    const background = yield* start("background", 12);
+    assert.deepStrictEqual(yield* Queue.takeBetween(starts, 2, Number.POSITIVE_INFINITY), [
+      "background",
+      "background",
+    ]);
 
     const previews = yield* Effect.forEach(
       Array.from({ length: 10 }),
@@ -225,17 +232,22 @@ it.effect("keeps interactive Git slots available during background work and revi
     ).pipe(Effect.forkChild);
     assert.deepStrictEqual(yield* Queue.takeN(starts, 4), ["diff", "diff", "diff", "diff"]);
 
-    const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
-      concurrency: "unbounded",
-    }).pipe(Effect.forkChild);
-
-    const started = yield* Queue.takeBetween(starts, 4, Number.POSITIVE_INFINITY);
-    assert.deepStrictEqual(started, ["foreground", "foreground", "foreground", "foreground"]);
+    const foreground = yield* start("foreground", 4);
+    assert.deepStrictEqual(yield* Queue.takeBetween(starts, 4, Number.POSITIVE_INFINITY), [
+      "foreground",
+      "foreground",
+      "foreground",
+      "foreground",
+    ]);
     yield* Deferred.succeed(gate, undefined);
-    assert.equal((yield* Fiber.join(background)).length, 12);
+    assert.equal((yield* Effect.forEach(background, Fiber.join)).length, 12);
     assert.equal((yield* Fiber.join(previews)).length, 10);
-    assert.equal((yield* Fiber.join(foreground)).length, 4);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    assert.equal((yield* Effect.forEach(foreground, Fiber.join)).length, 4);
+  }).pipe(
+    // The fake spawner needs no host executable lookup before it records a start.
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  ),
 );
 
 describe("Git output collection", () => {
@@ -458,6 +470,9 @@ const git = (
     });
     return result.stdout.trim();
   });
+
+const useFixtureHooks = (cwd: string) =>
+  git(cwd, ["config", "--local", "core.hooksPath", NodePath.join(cwd, ".git", "hooks")]);
 
 const [, gitMajor, gitMinor] =
   /(\d+)\.(\d+)/u.exec(NodeChildProcess.execFileSync("git", ["--version"], { encoding: "utf8" })) ??
@@ -778,6 +793,7 @@ it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
         assert.isFalse(statusBefore.isDefaultBranch);
         yield* driver.listRefs({ cwd, refresh: true });
         yield* git(cwd, ["checkout", "-b", "creator-current"]);
+        yield* useFixtureHooks(cwd);
         yield* writeTextFile(
           cwd,
           ".git/hooks/post-checkout",
@@ -2242,6 +2258,8 @@ it.effect("matches an ASCII query against accented and differently cased branche
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
     yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
+    // Keep the two prefix spellings distinct on case-insensitive filesystems.
+    yield* git(cwd, ["pack-refs", "--all", "--prune"]);
     yield* git(cwd, ["branch", "feature/café"]);
     yield* git(cwd, ["branch", "other"]);
     const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -9028,6 +9046,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             gate,
             `const s = require('node:net').connect(${address.port}, '127.0.0.1'); s.on('connect', () => process.stderr.write('Updating files:  50% (1/1000)\\n')); s.resume();`,
           );
+          yield* useFixtureHooks(repo);
           yield* writeTextFile(
             repo,
             ".git/hooks/post-checkout",
@@ -9103,6 +9122,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(cwd, "asset.txt", "original\n");
         yield* git(cwd, ["add", "."]);
         yield* git(cwd, ["commit", "-m", "filtered asset"]);
+        yield* useFixtureHooks(cwd);
         yield* writeTextFile(
           cwd,
           ".git/hooks/post-checkout",
@@ -9176,6 +9196,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* useFixtureHooks(cwd);
           yield* writeTextFile(
             cwd,
             ".git/hooks/post-checkout",
@@ -10114,7 +10135,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             pathService.join(worktreePath, "node_modules"),
           ).toSorted();
 
-          // Storage cleanup's default: ignored files do not count as local changes.
+          // Direct VCS removal reaches the filesystem check because these files are ignored.
           const result = yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath }));
           NodeFS.chmodSync(blocked, 0o755);
 
@@ -10236,100 +10257,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
           assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["busy"]);
         }),
-    );
-
-    it.effect("finishes a cut-short delete of an install on a full disk", () =>
-      Effect.gen(function* () {
-        const pathService = yield* Path.Path;
-        const worktreePath = yield* makeTmpDir("git-worktrees-");
-        const install = pathService.join(worktreePath, "node_modules");
-        for (const file of [".package-lock.json", "CACHEDIR.TAG", "a/index.js", "b/index.js"])
-          yield* writeTextFile(install, file, "content\n");
-        const fs = process.getBuiltinModule("node:fs");
-        fs.symlinkSync(worktreePath, pathService.join(install, "linked"), "junction");
-        yield* writeTextFile(worktreePath, "notes.txt", "mine\n");
-        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation(() => {
-          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-        });
-        const { rmSync } = fs;
-        const rm = vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
-          if (String(path).endsWith("b"))
-            throw Object.assign(new Error("EBUSY: file in use"), { code: "EBUSY" });
-          return rmSync(path, options);
-        });
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            mkdtemp.mockRestore();
-            rm.mockRestore();
-          }),
-        );
-
-        assert.throws(() => removeRebuildableFolders([install]), /EBUSY/);
-        // Storage cleanup only comes back for a small rest when it finds this name.
-        assert.isTrue(fs.readdirSync(install).some((name) => name.startsWith(".removing-")));
-        rm.mockRestore();
-        removeRebuildableFolders([install]);
-
-        assert.deepEqual(fs.readdirSync(worktreePath), ["notes.txt"]);
-      }),
-    );
-
-    it.effect.each([
-      { obstacle: "repository", error: /Git repository/ },
-      { obstacle: "mount point", error: /is a mount point/ },
-    ])("keeps every install whole when the disk fills and one holds a $obstacle", (row) =>
-      Effect.gen(function* () {
-        const pathService = yield* Path.Path;
-        const worktreePath = yield* makeTmpDir("git-worktrees-");
-        const files = ["app/node_modules/a.js", "node_modules/a.js", "node_modules/b/.git/HEAD"];
-        if (row.obstacle === "mount point") files[2] = "node_modules/b/data.txt";
-        for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
-        const fs = process.getBuiltinModule("node:fs");
-        const mounts = "/proc/self/mountinfo";
-        const { existsSync, readFileSync, renameSync } = fs;
-        const rename = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-          if (pathService.basename(String(from)) === "b")
-            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-          return renameSync(from, to);
-        });
-        yield* Effect.addFinalizer(() => Effect.sync(() => rename.mockRestore()));
-        if (row.obstacle === "mount point") {
-          const exists = vi
-            .spyOn(fs, "existsSync")
-            .mockImplementation((path) => path === mounts || existsSync(path));
-          const mounted = pathService.join(worktreePath, "node_modules", "b");
-          const read = vi
-            .spyOn(fs, "readFileSync")
-            .mockImplementation((path, options) =>
-              path === mounts
-                ? `42 1 0:42 / ${mounted} rw - ext4 disk rw\n`
-                : readFileSync(path, options),
-            );
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              exists.mockRestore();
-              read.mockRestore();
-            }),
-          );
-        }
-
-        assert.throws(
-          () =>
-            removeRebuildableFolders(
-              ["app/node_modules", "node_modules"].map((name) =>
-                pathService.join(worktreePath, name),
-              ),
-            ),
-          row.error,
-        );
-
-        for (const file of files)
-          assert.isTrue(existsSync(pathService.join(worktreePath, file)), file);
-        assert.deepEqual(fs.readdirSync(pathService.join(worktreePath, "node_modules")), [
-          "a.js",
-          "b",
-        ]);
-      }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>
@@ -10506,7 +10433,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
 
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const megabyteChunk = new TextEncoder().encode("?? a\n".repeat(210_000));
+          const oversizedStatus = new TextEncoder().encode("?? local-file\n".repeat(5_000));
+          assert.isAbove(oversizedStatus.byteLength, 64 * 1024);
           const spawner = ChildProcessSpawner.make((command) =>
             ChildProcess.isStandardCommand(command) &&
             command.args.includes("status") &&
@@ -10514,7 +10442,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               ? Effect.succeed(
                   ChildProcessSpawner.makeHandle({
                     ...makeSuccessfulHandle(""),
-                    stdout: Stream.fromIterable(Array.from({ length: 66 }, () => megabyteChunk)),
+                    stdout: Stream.make(oversizedStatus),
                   }),
                 )
               : delegate.spawn(command),
@@ -11203,6 +11131,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const nested = path.join(cwd, "nested");
         yield* fs.makeDirectory(nested);
         // A formatting hook stages its edit into the temporary index that --only commits from.
+        yield* useFixtureHooks(cwd);
         yield* writeTextFile(
           cwd,
           ".git/hooks/pre-commit",
@@ -11263,6 +11192,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["add", "a.txt"]);
           yield* writeTextFile(cwd, "a.txt", "unstaged only\n");
           yield* writeTextFile(cwd, "b.txt", "excluded\n");
+          yield* useFixtureHooks(cwd);
           yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
           yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
           const head = yield* git(cwd, ["rev-parse", "HEAD"]);
@@ -11324,6 +11254,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["config", "user.email", "test@test.com"]);
           yield* git(cwd, ["config", "user.name", "Test"]);
           yield* writeTextFile(cwd, "initial.txt", "hello\n");
+          yield* useFixtureHooks(cwd);
           yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
@@ -11344,6 +11275,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        yield* useFixtureHooks(cwd);
         for (const [name, script] of Object.entries(hooks)) {
           yield* writeTextFile(cwd, `.git/hooks/${name}`, `#!/bin/sh\n${script}\n`);
           yield* fs.chmod(path.join(cwd, ".git/hooks", name), 0o755);
@@ -12264,6 +12196,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
         const repo = yield* repoToPush();
+        yield* useFixtureHooks(repo.cwd);
         const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
         NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
         NodeFS.writeFileSync(hook, `#!/bin/sh\necho pre-push >> '${repo.ran}'\n`, { mode: 0o755 });
@@ -12304,6 +12237,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     it.effect("names a pre-push hook that stopped the push", () =>
       Effect.gen(function* () {
         const repo = yield* repoToPush();
+        yield* useFixtureHooks(repo.cwd);
         const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
         NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
         NodeFS.writeFileSync(
@@ -12364,6 +12298,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
         const repo = yield* repoToPush();
+        yield* useFixtureHooks(repo.cwd);
         const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
         NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
         NodeFS.writeFileSync(
@@ -12404,6 +12339,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(repo.cwd, ["commit", "--amend", "-m", "Diverged"]);
         const nested = yield* makeTmpDir("git-nested-");
         yield* initRepoWithCommit(nested);
+        yield* useFixtureHooks(nested);
+        yield* useFixtureHooks(repo.cwd);
         NodeFS.writeFileSync(
           NodePath.join(nested, ".git", "hooks", "pre-push"),
           "#!/bin/sh\nexit 7\n",

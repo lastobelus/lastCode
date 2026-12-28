@@ -114,7 +114,9 @@ const request = {
   ...(values.advisory ? { advisoryRuntime: advisoryRuntimeIdentity() } : {}),
 };
 // Hit verification re-reads the request through vite.config.ts, so the directory outlives the first run.
-using requestDirectory = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));
+using requestDirectory = NodeFS.mkdtempDisposableSync(
+  NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"),
+);
 const requestFile = NodePath.join(requestDirectory.path, "request.json");
 NodeFS.writeFileSync(requestFile, JSON.stringify(request));
 const env = {

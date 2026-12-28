@@ -1,15 +1,49 @@
 # LastCode
 
-LastCode is a personal fork of [T3 Code](https://github.com/pingdotgg/t3code). Thank you to T3 Code's creators and maintainers for building it in the open and making this fork possible.
+LastCode is a fork of [T3 Code](https://github.com/pingdotgg/t3code). It is public because its source is open, but in practice it is private: one maintainer builds it for their own daily use. It has no releases, no binaries, no support and no roadmap. Its issues and pull requests are the maintainer's own work tracking, and it doesn't solicit outside contributions. You are welcome to read it, borrow from it or fork it. Expect to own whatever you take.
 
-LastCode:
+LastCode is unofficial and is not affiliated with or endorsed by T3 Tools, Inc. Thank you to T3 Code's creators and maintainers for building it in the open and making this fork possible.
 
-- Tracks T3 Code nightly.
-- Takes over the update UI and installs a daemon that checkpoints T3 Code nightly, then rebases LastCode's changes on top.
-- Uses the upstream inbox sidebar by default and offers an optional LastCode sidebar under Settings → LastCode → Appearance. The upstream legacy choice remains independent. Automated checks cover sidebar selection and selected LastCode workflows; exhaustive cross-sidebar and desktop/manual acceptance remain incomplete.
-- Adds experimental features that increase both the security-sensitive surface area and the risk that agents could delete or mangle data on your machine. These changes have not been exhaustively reviewed for those risks. They include letting tools wake up threads, planned support for threads talking to each other, URL schemes that make emitted links clickable, and integrations with personal tools used by the maintainer, such as Markover.
+## What LastCode adds
 
-Use LastCode with that additional risk in mind. For the smaller upstream surface and its supported release path, use [T3 Code](https://github.com/pingdotgg/t3code).
+LastCode is built for one person overseeing many agents at once: agents that launch, brief and wait on other agents, across several projects and machines. T3 Code provides the orchestration primitives and [linked environments](./docs/user/remote-access.md#link-another-environment); LastCode adds the ownership, attribution and oversight that make that workable day to day.
+
+- **Orchestration across projects and machines.** A thread an agent launches belongs to the thread that launched it, even when it runs in another project or on a linked machine. It appears under its owner, or in a collapsed group named after its owner in another project, and can be [promoted or returned](./docs/user/thread-sidebar.md#ownership-of-agent-created-threads) later. A message one agent sends another arrives as an attributed agent card that links to the sender thread and shows its status, not as a message from you; agents can do this from their shell too, with [thread tools](./docs/user/codex-thread-tools.md). Thread reads route to whichever machine owns the thread, and delegated work can get its own worktree on a linked machine.
+- **A sidebar for oversight.** The optional [LastCode sidebar](./docs/user/thread-sidebar.md#choose-the-lastcode-sidebar) shows each project as a tree of thread families, so an orchestrator's children sit under it with a family status and child count. Configurable status icons, a compact scale and per-machine environment icons make dozens of running threads scannable. [Annotations](./docs/user/thread-sidebar.md#thread-annotations-in-lastcode) keep a thread's current purpose visible and can hide it until a pull request merges, another thread is archived, a new build is installed or a set time arrives. [Family archive](./docs/user/thread-sidebar.md#archive-and-restore-a-thread-family) closes or restores a whole family, including work on linked machines, after listing anything still running or unread, and can ask the responsible agent whether stuck work is finished. The upstream inbox sidebar stays the default.
+- **Open asks (OpenDocket).** An agent that needs a decision or an action from you records it once as an [open ask](./docs/user/open-asks.md). The thread's open asks stay above the composer, so they don't have to be repeated in every report. See [OpenDocket](#opendocket).
+- **Live dashboards (companion project).** Coordinating agents publish progress pages and keep them current by posting data, using [Dopamine](https://github.com/lastobelus/dopamine). LastCode adds a Dashboards button that opens a project's dashboard hub in the side panel and reuses its tab. Dopamine is a separate project with its own setup.
+- **Workspace and storage.** Inactive worktrees can be suspended, which saves their local work and puts the checkout away without archiving the conversation, then restored later. Scheduled [storage cleanup](./docs/user/project-settings.md#storage-cleanup) reclaims dependencies and build output that can be reinstalled. An [environment pause](./docs/user/thread-sidebar.md#pause-before-going-offline) asks every active thread to stop before you take a machine offline and resumes them afterwards.
+- **Agent-served previews.** Pages and dev servers an agent starts for review get [managed hosting](./docs/lastcode/preview-handoffs.md) that outlives the agent's turn and cleans up after itself.
+- **Side-by-side install.** LastCode installs as its own app with separate state, so it runs next to T3 Code. A one-time [settings import](./docs/lastcode/settings-import.md) copies what you choose from T3 Code. [Local nightly updates](./docs/lastcode/local-nightly-updates.md) follow T3 Code's nightly releases and build LastCode revisions on your machine.
+
+### OpenDocket
+
+A thread that coordinates other agents usually reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. This matters even more when other threads are messaging the one you are working in. LastCode collapses each incoming agent message to one agent-summarized line, but the thread's responses to those messages can still put pages of chat between one of your messages and the next.
+
+OpenDocket, labelled **Open asks** in the app, gives each thread a list of what it needs from you. [Get started with open asks](./docs/user/open-asks.md#get-started) covers setup and basic use.
+
+- **Recording.** The agent opens an ask with a tool, marks it ready or waiting on something, and updates or closes it as things change. It is given its current list and told to leave unchanged asks out of its reports. If it repeats a request without recording it, LastCode can draft the ask for it to keep, rewrite or drop.
+- **Answering.** Opening an ask above the composer shows the exchange it came from, and your next message goes to the agent as a reply to that ask. **Yes** and **No** send just that word and leave your draft alone.
+
+It is meant to be used with other parts of LastCode and T3 Code:
+
+- **Agents running other agents.** When one thread is waiting on an approval in another, such as a thread it launched, its ask can link to that approval, even on a linked machine. If your connection can answer it, you approve or decline from the ask without switching threads.
+- **The LastCode sidebar.** Each thread shows how many asks are ready for you, a filter shows only those threads, and a thread's hover card lists its asks and lets you answer many of them there, or open a particular ask in the thread.
+- **Side chats.** Start a message with `/btw` or `/side` to ask about an open ask in a [side chat](./docs/user/thread-sidebar.md#side-chats). The ask stays open for your answer.
+- **Dashboards.** A dashboard suits progress you want to follow and has to be set up. Open asks cover decisions and are there in every thread.
+- **A reporting rule.** OpenDocket is tuned to work with guidance in your `AGENTS.md` that has every report end with a short labelled list of what the agent needs from you. LastCode only looks for repeated requests in that list. The guide has [example guidance](./docs/user/open-asks.md#add-a-reporting-rule) to copy.
+
+OpenDocket depends on the agent recording its asks. In small tests, the larger models used for coordinating threads usually did this, and the cheapest models at low effort did not open one before their first report. The mobile clients in this repository show asks but can't answer them.
+
+## Before you use it
+
+- **It is built for one person's setup.** Features appear, change and disappear as the maintainer's needs change, without notice or migration guides. Nothing is promised to stay.
+- **Desktop builds are macOS only, for Apple Silicon and Intel.** The documented setup builds on Apple Silicon. [Intel builds](./docs/lastcode/release.md#intel-dmg-build-publication) are made on GitHub-hosted runners, only for versions that already passed full CI on Apple Silicon. The server also runs on Linux; Windows is unsupported.
+- **Mobile is untested.** The maintainer doesn't currently use the mobile apps and doesn't know whether, or how badly, LastCode has broken them. LastCode changes the server, the shared client code and the mobile app itself, and beyond automated tests, nobody checks that a phone still works against a LastCode server. There are no LastCode mobile builds: the App Store and Google Play apps are T3 Code's, and they don't show LastCode-only features.
+- **Setup takes over a fork.** Installation builds from source and installs a background service that rebases LastCode onto each T3 Code nightly and pushes tags and branches to your `origin`. That is a working fork you maintain, not a download.
+- **It tracks T3 Code nightly, a day or more behind.** LastCode follows T3 Code's nightly builds, not its stable releases, so it carries upstream changes that haven't reached a release yet. Each nightly is rebased in automatically, but a rebase that conflicts stalls until someone repairs it, so LastCode can trail the latest nightly by a day or more.
+- **It carries more risk.** Agents get more reach than they do in T3 Code: they can launch, message and archive other threads, suspend worktrees, clean up storage and wake on events. This adds security-sensitive surface and more ways for an agent to delete or mangle data on your machine, and it has not been exhaustively reviewed for either. For the smaller upstream surface and its supported release path, use [T3 Code](https://github.com/pingdotgg/t3code).
+- **It is large.** As of November 2026 LastCode adds roughly 165,000 lines of non-test code and 270,000 lines of tests and fixtures on top of T3 Code. A sizeable share of that is tooling whose only job is keeping the fork current. Little of it is headed upstream: T3 Code accepts small, focused fixes, and most of this work is larger features.
 
 ## Install LastCode alongside T3 Code
 
@@ -29,7 +63,7 @@ git clone git@github.com:YOUR_GITHUB_USER/LastCode.git ~/projects/lastCode
 cd ~/projects/lastCode
 git switch lastcode/main
 git remote add upstream https://github.com/pingdotgg/t3code.git
-mise exec node@26.12.1 -- node scripts/lastcode-setup.mjs \
+mise exec node@26.15.1 -- node scripts/lastcode-setup.mjs \
   --enable-nightly-writes \
   --checkpoint-interval-seconds "$LASTCODE_CHECKPOINT_INTERVAL_SECONDS"
 ```
@@ -47,6 +81,8 @@ lastcode-install
 The full setup guide explains the remote-write boundary, initial ad-hoc-signed build, settings import, runtime isolation, updater opt-in, and uninstall commands: [Set up LastCode alongside T3 Code](./docs/lastcode/setup.md).
 
 ## About T3 Code
+
+Everything below is [T3 Code's own README](https://github.com/pingdotgg/t3code#readme), carried over from upstream unchanged and refreshed with each nightly. Its download and install links get you T3 Code, not LastCode.
 
 <p align="center">
   <a href="https://t3.codes">

@@ -4,6 +4,7 @@ import type {
   DesktopBrowserSurfaceRequest,
   DesktopBrowserSurfaceResponse,
   DesktopBrowserPresentationInput,
+  DesktopBrowserRendererRequest,
 } from "./desktopBrowser.ts";
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
@@ -32,6 +33,8 @@ import type {
 export interface ContextMenuItem<T extends string = string> {
   id: T;
   label: string;
+  /** Web-only label with an inline icon. Native menus use `label`. */
+  webLabel?: { beforeIcon: string; icon: string; afterIcon: string };
   detail?: string;
   destructive?: boolean;
   disabled?: boolean;
@@ -311,6 +314,10 @@ export interface DesktopUpdateState {
   errorContext: "check" | "download" | "install" | null;
   canRetry: boolean;
   notAppliedVersion?: string;
+  /** When a check last succeeded; `checkedAt` also advances on failed attempts. */
+  checkSucceededAt?: string;
+  /** Why the latest check failed while an earlier offer stayed usable; cleared by a successful check. */
+  refreshFailure?: string;
   /** Off only because a managed policy rules out this channel; switching channels turns it on. */
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
@@ -330,6 +337,8 @@ export interface DesktopUpdateReleaseNote {
   footer?: string;
   heading?: string;
   summaries?: ReadonlyArray<string>;
+  /** The release that published these changes: an exact tag in this app's repository, or upstream's `v<version>`. */
+  release?: { readonly tag: string } | { readonly upstream: true };
 }
 
 export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
@@ -342,6 +351,12 @@ export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
   footer: Schema.optionalKey(Schema.String),
   heading: Schema.optionalKey(Schema.String),
   summaries: Schema.optionalKey(Schema.Array(Schema.String)),
+  release: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ tag: Schema.String }),
+      Schema.Struct({ upstream: Schema.Literal(true) }),
+    ]),
+  ),
 });
 
 export const DesktopUpdateStateSchema = Schema.Struct({
@@ -367,6 +382,8 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  checkSucceededAt: Schema.optionalKey(Schema.String),
+  refreshFailure: Schema.optionalKey(Schema.String),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -1261,6 +1278,16 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopOwnerActivityState = Schema.Struct({
+  // Advances on both sides of a gap so a snapshot can reveal a missed coverage transition.
+  coverageSequence: Schema.Int,
+  coverageUnknownWhileHiddenSequence: Schema.Int,
+  interactionSequence: Schema.Int,
+  coverageUnknown: Schema.Boolean,
+  coverageUnknownWhileHidden: Schema.Boolean,
+});
+export type DesktopOwnerActivityState = typeof DesktopOwnerActivityState.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1284,6 +1311,8 @@ export interface DesktopBridge {
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /** Chromium can hold a `localStorage` write in memory for up to a minute; this commits it to disk. */
   flushLocalStorage?: () => Promise<void>;
+  getOwnerActivityState?: () => Promise<DesktopOwnerActivityState>;
+  onOwnerActivityChanged?: (listener: (state: DesktopOwnerActivityState) => void) => () => void;
   /**
    * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
    * only the main process can spend a notification click's activation token.
@@ -1311,7 +1340,6 @@ export interface DesktopBridge {
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's T3 home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
-  reportRunningActionCount?: (count: number) => Promise<void>;
   /** `rejectedToken` is one the local server refused: it is replaced, never returned again. */
   getLocalEnvironmentBearerToken: (rejectedToken?: string) => Promise<string>;
   getClientSettings: () => Promise<ClientSettings | null>;
@@ -1393,9 +1421,7 @@ export interface DesktopBridge {
   pasteAsText: (threadPopoutName?: string) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
-  onQuitShortcut: (
-    listener: (event: QuitShortcutHintEvent, runningActionCount: number) => void,
-  ) => () => void;
+  onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
   getWindowFullscreenState: () => boolean;
   /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
   onWindowFullscreenStateChange: (
@@ -1418,7 +1444,10 @@ export interface DesktopBridge {
     channel: DesktopUpdateChannel,
     minimumVersion?: string,
   ) => Promise<DesktopUpdateState>;
-  checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
+  /** Inspects only, unless `requestCheckpoint` asks the local checkpoint service for a new run. */
+  checkForUpdate: (options?: {
+    readonly requestCheckpoint: boolean;
+  }) => Promise<DesktopUpdateCheckResult>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
@@ -1524,7 +1553,14 @@ export const DesktopPreviewPickElementInputSchema = Schema.Struct({
 });
 
 export interface DesktopPreviewBridge {
+  bindBrowserEnvironment: (input: {
+    readonly desktopHostId: string;
+    readonly environmentId: string;
+  }) => Promise<void>;
   onBrowserSurfaceRequest: (listener: (input: DesktopBrowserSurfaceRequest) => void) => () => void;
+  onBrowserRendererRequest: (
+    listener: (input: DesktopBrowserRendererRequest) => void,
+  ) => () => void;
   browserSurfaceResponse: (input: DesktopBrowserSurfaceResponse) => Promise<void>;
   browserPresentation: (input: DesktopBrowserPresentationInput) => Promise<void>;
   browserCommand: (input: {

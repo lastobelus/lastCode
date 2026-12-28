@@ -7,17 +7,20 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  compareNightlyTags,
   LASTCODE_CHECKPOINT_TAG_PREFIX,
   LASTCODE_REVISION_TAG_PREFIX,
   nightlyTagFromCheckpointTag,
   parseLastCodeInstallableTag,
   parseNightlyTag,
   versionFromLastCodeInstallableTag,
-  type LastCodeInstallableTag,
   type NightlyTag,
 } from "./lib/lastcode-installable-tag.ts";
+import { cleanGitEnvironment } from "./lib/lastcode-git.ts";
 
 export {
+  compareLastCodeInstallableTags,
+  compareNightlyTags,
   LASTCODE_CHECKPOINT_TAG_PREFIX,
   LASTCODE_REVISION_TAG_PREFIX,
   nightlyTagFromCheckpointTag,
@@ -29,49 +32,14 @@ export {
   type NightlyTag,
 } from "./lib/lastcode-installable-tag.ts";
 
+export { cleanGitEnvironment } from "./lib/lastcode-git.ts";
+
 export const LASTCODE_BUILD_TAG_PREFIX = "lastcode/build/";
 
 export class LastCodeNightlyError extends Schema.TaggedError<LastCodeNightlyError>()(
   "LastCodeNightlyError",
   { message: Schema.String, cause: Schema.optional(Schema.Unknown) },
 ) {}
-
-const GIT_LOCAL_ENVIRONMENT_VARIABLES = new Set([
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_CONFIG",
-  "GIT_CONFIG_COUNT",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_DIR",
-  "GIT_GRAFT_FILE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_NO_REPLACE_OBJECTS",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_PREFIX",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_SHALLOW_FILE",
-  "GIT_WORK_TREE",
-]);
-
-export function cleanGitEnvironment(
-  environment: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(environment).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined && !GIT_LOCAL_ENVIRONMENT_VARIABLES.has(entry[0]),
-    ),
-  );
-}
-
-export function compareNightlyTags(left: NightlyTag, right: NightlyTag): number {
-  if (left.major !== right.major) return left.major - right.major;
-  if (left.minor !== right.minor) return left.minor - right.minor;
-  if (left.patch !== right.patch) return left.patch - right.patch;
-  if (left.date !== right.date) return left.date - right.date;
-  return left.runNumber - right.runNumber;
-}
 
 export function resolveLatestNightlyTag(tags: ReadonlyArray<string>): NightlyTag | undefined {
   return tags
@@ -95,14 +63,6 @@ export function revisionTagFromNightlyTag(tag: string, revision: number): string
     throw new Error(`Invalid LastCode revision '${revision}'.`);
   }
   return `${LASTCODE_REVISION_TAG_PREFIX}${tag}.${revision}`;
-}
-
-export function compareLastCodeInstallableTags(
-  left: LastCodeInstallableTag,
-  right: LastCodeInstallableTag,
-): number {
-  const nightlyOrder = compareNightlyTags(left.nightly, right.nightly);
-  return nightlyOrder === 0 ? left.revision - right.revision : nightlyOrder;
 }
 
 export function buildTagFromInstallableTag(installableTag: string, buildNumber: number): string {

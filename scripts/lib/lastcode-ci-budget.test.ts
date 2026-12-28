@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- These regressions exercise exact owned processes and temporary files.
+// oxlint-disable effecttsgo/node-builtin-import -- These regressions exercise exact owned processes and temporary files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -241,9 +241,12 @@ async function leaderlessCheck() {
       // only the leader and descendant started above.
       NodeProcess.kill(-fixture.pid, "SIGTERM");
     } catch (error) {
-      if (
-        !(typeof error === "object" && error !== null && "code" in error && error.code === "ESRCH")
-      )
+      if (!(
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ESRCH"
+      ))
         throw error;
     }
     await fixture.closed.catch(() => undefined);

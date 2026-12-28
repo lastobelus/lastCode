@@ -2,7 +2,9 @@ import { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import { AppState } from "react-native";
 
+import { uuidv4 } from "../lib/uuid";
 import * as MobileStorage from "../persistence/mobile-storage";
+import { onMobileOwnerInteraction } from "./owner-interaction";
 
 export const appState: BackgroundActivity.AppStateSource = {
   current: () => AppState.currentState,
@@ -19,6 +21,8 @@ const activity = BackgroundActivity.makeBackgroundActivity({
     Effect.map((deviceId) => `mobile-${deviceId}`),
     Effect.orElseSucceed(() => "ephemeral-mobile-client"),
   ),
+  instanceId: uuidv4(),
+  onInteraction: onMobileOwnerInteraction,
   appState,
 });
 

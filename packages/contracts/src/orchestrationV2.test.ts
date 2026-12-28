@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-
 import {
   EnvironmentId,
   MessageId,
@@ -31,6 +30,7 @@ import {
   OrchestrationV2TurnItemJson,
   repositoryRewindCheckpoint,
   withMessageSenderNote,
+  OrchestrationV2SearchThreadsInput,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -63,6 +63,15 @@ describe("orchestration V2 contracts", () => {
     };
 
     expect(encode(decode(strategy))).toEqual(strategy);
+  });
+
+  it("allows exact-ID mention metadata lookup while preserving ordinary query bounds", () => {
+    const valid = Schema.is(OrchestrationV2SearchThreadsInput);
+    expect(valid({ query: "", mode: "thread-mention", threadIds: ["thread:one"] })).toBe(true);
+    expect(valid({ query: "co", mode: "thread-mention" })).toBe(true);
+    expect(valid({ query: "c", mode: "thread-mention" })).toBe(false);
+    expect(valid({ query: "", threadIds: ["thread:one"] })).toBe(false);
+    expect(valid({ query: "co" })).toBe(true);
   });
 
   it("decodes thread event types from a newer server as skippable items", () => {
@@ -845,4 +854,39 @@ it("keeps accepted workspace completions outside client dispatch commands", () =
     branch: "feature/workspace",
   };
   expect(decodeClientWorkspaceCompletion(completion)._tag).toBe("Failure");
+  expect(
+    decodeClientWorkspaceCompletion({
+      type: "workspace-preparation.claim",
+      commandId: "claim-workspace",
+      threadId: "workspace-thread",
+      requestId: "accepted-preparation",
+      runId: null,
+      workspaceStrategy: { type: "worktree", baseRef: "main" },
+    })._tag,
+  ).toBe("Failure");
+  expect(
+    decodeOrchestrationV2Command({
+      type: "thread.preparation.retry",
+      commandId: "retry-empty-workspace",
+      threadId: "workspace-thread",
+      failureCommandId: "observed-workspace-failure",
+    }),
+  ).toEqual({
+    type: "thread.preparation.retry",
+    commandId: "retry-empty-workspace",
+    threadId: "workspace-thread",
+    failureCommandId: "observed-workspace-failure",
+  });
+});
+
+it("retains a failed-attempt precondition across archive command decoding", () => {
+  const archive = {
+    type: "thread.archive",
+    commandId: "retry-archive",
+    threadId: "archive-owner",
+    childDisposition: "stop_and_archive",
+    expectedChildThreadIds: ["archive-participant"],
+    expectedArchiveCommandId: "observed-failed-archive",
+  };
+  expect(decodeOrchestrationV2Command(archive)).toEqual(archive);
 });

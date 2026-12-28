@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests reconstruct disposable Git histories.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests reconstruct disposable Git histories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

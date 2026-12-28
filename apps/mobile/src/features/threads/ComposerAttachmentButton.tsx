@@ -21,6 +21,7 @@ export function ComposerAttachmentButton(props: {
   readonly size?: "regular" | "large";
   readonly supportsFiles?: boolean;
   readonly children?: ReactNode;
+  readonly onPickPromptSnippet?: () => void;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles?: () => Promise<void>;
   /** Present when the environment can keep a key out of chat. */
@@ -30,7 +31,11 @@ export function ComposerAttachmentButton(props: {
   const m = useMessages();
   const { scale } = useAndroidControlSizing();
   const { camera, captureMedia } = useComposerCamera();
-  const label = props.children ? gt`Add image` : gt`Add attachment`;
+  const label = props.children
+    ? gt`Add image`
+    : props.onPickPromptSnippet
+      ? gt`Add to message`
+      : gt`Add attachment`;
   const button = props.children ?? (
     <Pressable
       accessibilityLabel={label}
@@ -65,16 +70,23 @@ export function ComposerAttachmentButton(props: {
           accessible
           accessibilityLabel={label}
           accessibilityRole="button"
-          actions={actions.map((action) => ({
-            ...action,
-            title: m(
-              action.id === "camera" && props.supportsFiles
-                ? msg("Take Photo or Video")
-                : action.title,
-            ),
-          }))}
+          actions={[
+            ...actions.map((action) => ({
+              ...action,
+              title: m(
+                action.id === "camera" && props.supportsFiles
+                  ? msg("Take Photo or Video")
+                  : action.title,
+              ),
+            })),
+            ...(props.onPickPromptSnippet
+              ? [{ id: "prompt-snippets", title: gt`Common Prompts`, image: "text.bubble" }]
+              : []),
+          ]}
           onPressAction={({ nativeEvent }) => {
-            if (nativeEvent.event === "camera") {
+            if (nativeEvent.event === "prompt-snippets") {
+              props.onPickPromptSnippet?.();
+            } else if (nativeEvent.event === "camera") {
               void props.onPickMedia({ captureMedia });
             } else if (nativeEvent.event === "photos") {
               void props.onPickMedia("library");

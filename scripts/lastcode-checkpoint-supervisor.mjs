@@ -297,7 +297,7 @@ export function checkpointEnvironment(
   return environment;
 }
 
-class CommandFailure extends Error {
+export class CommandFailure extends Error {
   constructor(phase, command, status, diagnostic) {
     super(`${command} failed with exit code ${status ?? "unknown"}.`);
     this.diagnostic = diagnostic;
@@ -333,6 +333,7 @@ function runCommand(phase, cwd, command, args, environment, options = {}) {
       encoding: "utf8",
       env: environment,
       maxBuffer: options.maxBuffer ?? 1024 * 1024,
+      timeout: options.timeout,
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (result.error) throw result.error;
@@ -510,9 +511,9 @@ export function checkpointFailureMessage(failure, fingerprint, detailsPath) {
     "The bounded service logs are ~/.lastcode/automation/nightly-checkpoint.stdout.log and nightly-checkpoint.stderr.log.",
     "Use this thread for the recovery; do not create a new maintenance thread and do not only report the alert.",
     "After replay completes, follow Resuming a repaired checkpoint in docs/lastcode/release.md; run-now does not supersede an active pass.",
-    "For an already-started service run, use the resumable Wait for Checkpoint action as described in docs/lastcode/release.md instead of sleep/status loops. It only observes completion and does not start or repair the service.",
-    "If an authorized recovery requires a local Apple Silicon build, follow the Resumable local builds section in docs/lastcode/release.md and use Build Local Package (lc-build-local-package), then end the turn instead of polling build logs. A pending prior Action continuation must be delivered before starting another Action.",
-    "If the authorized recovery includes a LastCode PR, read .agents/skills/lastcode-pr/SKILL.md. When CI or review is passive and no current finding needs judgement, call watch_pull_request with the PR URL, then run pnpm lastcode:pr-gates once; if it reports pending, end the turn immediately without polling. On each wake, rerun the check and act on what changed. This reminder does not authorize creating or merging a PR.",
+    "To observe an already-started service run, follow Waiting for the checkpoint service in docs/lastcode/release.md and run ./scripts/lc-run wait-checkpoint. It only observes; it does not start or repair the service. Follow the wrapper's wait instructions.",
+    "For an authorized local Apple Silicon build, follow Resumable local builds in docs/lastcode/release.md and run ./scripts/lc-run package --tag <tag> with the exact installable tag. It starts a new build. Follow the wrapper's wait instructions.",
+    "If the authorized recovery includes a LastCode PR, read .agents/skills/lastcode-pr/SKILL.md. When CI or review is passive and no current finding needs judgement, call watch_pull_request with the PR URL, then run pnpm --config.verify-deps-before-run=false lastcode:pr-gates once; if it reports pending, end the turn immediately without polling. On each wake, rerun the check and act on what changed. This reminder does not authorize creating or merging a PR.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -527,8 +528,8 @@ export function checkpointResolvedMessage(incident) {
 
 // The CLI opens and migrates the live database, so it must be the installed
 // app's own build. Source checkouts can carry migrations the app lacks.
-function sendThread(home, threadId, message, environment) {
-  runCommand(
+function sendThread(home, threadId, message, environment, timeout) {
+  return runCommand(
     "alert-delivery",
     home,
     NodePath.join(home, ".lastcode", "bin", "t3"),
@@ -546,8 +547,54 @@ function sendThread(home, threadId, message, environment) {
     ],
     environment,
     // The CLI logs its errors to stdout; stderr carries only runtime warnings.
-    { capture: true, stdoutDiagnostic: true },
+    { capture: true, stdoutDiagnostic: true, timeout },
   );
+}
+
+// Called from the checked-out checkpoint command after publication handling.
+// The installed supervisor can be older when this code first runs.
+export function deliverCheckpointCiRetryNotices(commonDirectory) {
+  if (!process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID) return;
+  const home = NodeOS.homedir();
+  try {
+    const config = readJson(supervisorPaths(home).configPath, "checkpoint supervisor config");
+    if (!config?.recoveryThreadId) return;
+    const diagnostics = NodePath.join(commonDirectory, "lastcode-ci-diagnostics");
+    if (!NodeFS.existsSync(diagnostics)) return;
+    for (const directory of NodeFS.readdirSync(diagnostics, { withFileTypes: true })) {
+      if (!directory.isDirectory()) continue;
+      const reportPath = NodePath.join(diagnostics, directory.name, "report.json");
+      const noticePath = NodePath.join(diagnostics, directory.name, "retry-notice.json");
+      const notice = readJson(noticePath, "Full CI retry notice");
+      if (!notice) continue;
+      const message = [
+        `During Full CI for ${notice.checkpointTag}, ${notice.steps.join(", ")} passed on retry.`,
+        `Both attempts and their logs are in the [Full CI report](<${reportPath}>).`,
+      ].join("\n");
+      try {
+        const output = sendThread(
+          home,
+          config.recoveryThreadId,
+          message,
+          checkpointEnvironment(),
+          30_000,
+        );
+        if (parseJson(output, "Full CI retry delivery")?.kind !== "accepted") {
+          throw new Error("The maintenance thread did not confirm acceptance.");
+        }
+        NodeFS.unlinkSync(noticePath);
+      } catch (error) {
+        console.error(
+          `[lastcode:checkpoint-supervisor] Could not confirm the Full CI retry notice. Report: ${reportPath}. ${deliveryFailure(error)}`,
+        );
+        break;
+      }
+    }
+  } catch (error) {
+    console.error(
+      `[lastcode:checkpoint-supervisor] Could not process pending Full CI retry notices: ${deliveryFailure(error)}`,
+    );
+  }
 }
 
 const INCIDENT_RECORD_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -730,6 +777,7 @@ function attemptDelivery(state, config, dependencies) {
       attemptedThreadId: targetThreadId,
       deliveryAttempts: (incident.deliveryAttempts ?? 0) + 1,
       lastDeliveryAttemptAt: dependencies.now(),
+      alertAttemptedAt: dependencies.now(),
     };
     pendingIncidents[pendingIncidentIndex] = updatedIncident;
     nextState = Object.assign({}, nextState, {
@@ -743,6 +791,7 @@ function attemptDelivery(state, config, dependencies) {
       const deliveredIncident = {
         ...updatedIncident,
         alertDelivery: "sent",
+        alertDeliveredAt: dependencies.now(),
         deliveryThreadId: deliveryThreadId(updatedIncident),
         attemptedThreadId: undefined,
       };
@@ -866,6 +915,7 @@ function attemptDelivery(state, config, dependencies) {
     ...(!resolving ? { attemptedThreadId: targetThreadId } : {}),
     deliveryAttempts: (incident.deliveryAttempts ?? 0) + 1,
     lastDeliveryAttemptAt: dependencies.now(),
+    ...(!resolving ? { alertAttemptedAt: dependencies.now() } : {}),
   };
   nextState = { ...nextState, incident: nextIncident };
   dependencies.writeState(nextState);
@@ -877,7 +927,11 @@ function attemptDelivery(state, config, dependencies) {
         ...nextIncident,
         [key]: "sent",
         ...(!resolving
-          ? { deliveryThreadId: deliveryThreadId(nextIncident), attemptedThreadId: undefined }
+          ? {
+              deliveryThreadId: deliveryThreadId(nextIncident),
+              attemptedThreadId: undefined,
+              alertDeliveredAt: dependencies.now(),
+            }
           : {}),
       },
     };
@@ -961,6 +1015,17 @@ export function runCheckpointSupervisor(options = {}, overrides = {}) {
   const environment = checkpointEnvironment(options.environment ?? process.env, home);
   const installedSupervisorPath = NodeURL.fileURLToPath(import.meta.url);
   const dependencies = {
+    collectEpisode: () => {
+      const collector = NodePath.join(repoRoot, "scripts", "lastcode-checkpoint-effort.mjs");
+      if (!NodeFS.existsSync(collector)) return;
+      const result = NodeChildProcess.spawnSync(process.execPath, [collector], {
+        cwd: repoRoot,
+        env: environment,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      if (result.error || result.status !== 0) throw new Error("Episode collection unavailable.");
+    },
     latestFailedCheckpointRun: () => latestFailedCheckpointRun(paths.runHistoryPath),
     loadConfig: () => readJson(paths.configPath, "checkpoint supervisor config"),
     loadState: () => readJson(paths.statePath, "checkpoint supervisor state"),
@@ -975,7 +1040,8 @@ export function runCheckpointSupervisor(options = {}, overrides = {}) {
     retainedRecoveryMatches: (checkpointRun) =>
       retainedRecoveryMatches(repoRoot, checkpointRun, environment),
     refreshSupervisor: () => refreshInstalledSupervisor(repoRoot, installedSupervisorPath),
-    runPhase: (phase, command, args) => runCommand(phase, repoRoot, command, args, environment),
+    runPhase: (phase, command, args, extraEnvironment = {}) =>
+      runCommand(phase, repoRoot, command, args, { ...environment, ...extraEnvironment }),
     sendThread: (threadId, message) => sendThread(home, threadId, message, environment),
     writeIncidentRecord: (incident) => writeIncidentRecord(paths.incidentsDirectory, incident),
     writeState: (state) => writeJsonAtomic(paths.statePath, state),
@@ -1026,7 +1092,7 @@ export function runCheckpointSupervisor(options = {}, overrides = {}) {
       });
     }
   };
-  const finish = (status, phase) =>
+  const finish = (status, phase) => {
     record({
       event: "run-finish",
       startedAt,
@@ -1035,6 +1101,14 @@ export function runCheckpointSupervisor(options = {}, overrides = {}) {
       status,
       phase,
     });
+    try {
+      dependencies.collectEpisode();
+    } catch {
+      console.error(
+        "[lastcode:checkpoint-supervisor] Episode collection unavailable; checkpoint result unchanged.",
+      );
+    }
+  };
   record({ event: "run-start", startedAt });
   let previous = null;
   let config = null;
@@ -1092,7 +1166,12 @@ export function runCheckpointSupervisor(options = {}, overrides = {}) {
         `[lastcode:checkpoint-supervisor] Could not snapshot checkpoint history before the run: ${historyError instanceof Error ? historyError.message : String(historyError)}`,
       );
     }
-    measure(phase, () => dependencies.runPhase("checkpoint", process.execPath, CHECKPOINT_ARGS));
+    measure(phase, () =>
+      dependencies.runPhase("checkpoint", process.execPath, CHECKPOINT_ARGS, {
+        LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: runId,
+        LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID: String(dependencies.launchdPid),
+      }),
+    );
   } catch (error) {
     const finishedAt = dependencies.now();
     let checkpointRun = null;
@@ -1125,7 +1204,12 @@ export function runCheckpointSupervisor(options = {}, overrides = {}) {
       checkpointRun,
       ...(diagnostic ? { diagnostic } : {}),
       error: error instanceof Error ? error.message : String(error),
-      phase: error instanceof CommandFailure ? error.phase : phase,
+      phase:
+        error instanceof CommandFailure
+          ? error.phase === "checkpoint" && error.status === 75
+            ? "post-publish"
+            : error.phase
+          : phase,
     };
     const fingerprint = checkpointIncidentFingerprint(failure);
     const pendingIncidents = [...durableIncidentList(previous, "pendingIncidents")];

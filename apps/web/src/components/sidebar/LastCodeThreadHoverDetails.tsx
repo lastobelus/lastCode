@@ -12,6 +12,7 @@ import type { LastCodeThreadIdentity } from "./useLastCodeThreadIdentity";
 import type { LastCodeThreadSourceControlSnapshot } from "./useLastCodeThreadSourceControl";
 import type { LastCodeThreadProcessSnapshot } from "./useLastCodeThreadProcesses";
 import type { LastCodeThreadFamilyPresentation } from "./useLastCodeThreadFamily";
+import { SidebarOpenAsks } from "../../lastcode/openDocket/sidebar/SidebarOpenAsks";
 export function LastCodeThreadHoverDetails({
   thread,
   threadStatus,
@@ -22,6 +23,7 @@ export function LastCodeThreadHoverDetails({
   projectCwdFallback,
   cleanupBlockerTitle,
   hasActiveAnnotation,
+  onOpenPullRequest,
 }: {
   thread: SidebarThreadSummary;
   threadStatus?: ThreadStatusPill | null | undefined;
@@ -32,35 +34,38 @@ export function LastCodeThreadHoverDetails({
   projectCwdFallback: string | null;
   cleanupBlockerTitle: string | null;
   hasActiveAnnotation: boolean;
+  onOpenPullRequest?: ComponentProps<typeof SidebarThreadHoverContent>["onOpenPullRequest"];
 }) {
   return (
-    <>
-      {familyPresentation.relationshipDescription ? (
-        <div className="px-(--floating-content-inset) pt-(--floating-content-inset) text-xs text-sidebar-muted-foreground">
-          {familyPresentation.relationshipDescription}
-        </div>
-      ) : null}
-
-      <SidebarThreadHoverContent
-        renderStatusGlyph={(status) => <LastCodeStatusGlyph status={status} />}
-        branchMismatch={sourceControl.branchMismatch}
-        environmentLabel={identity.threadEnvironmentLabel}
-        environmentIconColor={identity.environmentIconColor}
-        modelInstanceId={identity.modelInstanceId}
-        modelLabel={identity.modelLabel}
-        projectCwd={sourceControl.threadProjectCwd ?? projectCwdFallback}
-        projectFaviconPath={sourceControl.threadProject?.faviconPath ?? null}
-        projectTitle={sourceControl.threadProject?.title ?? null}
-        providerEntry={identity.providerEntry}
-        showInstanceBadge={identity.showInstanceBadge}
-        terminalProcessCount={processes.runningTerminalIds.length}
-        terminalStatus={processes.terminalStatus}
-        thread={thread}
-        threadStatus={threadStatus}
-        cleanupBlockerTitle={cleanupBlockerTitle}
-        showCleanup={!hasActiveAnnotation}
-      />
-    </>
+    <SidebarThreadHoverContent
+      heading={familyPresentation.hoverHeading}
+      renderStatusGlyph={(status) => <LastCodeStatusGlyph status={status} />}
+      branchMismatch={sourceControl.branchMismatch}
+      environmentLabel={identity.threadEnvironmentLabel}
+      environmentIconColor={identity.environmentIconColor}
+      modelInstanceId={identity.modelInstanceId}
+      modelLabel={identity.modelLabel}
+      projectCwd={sourceControl.threadProjectCwd ?? projectCwdFallback}
+      projectFaviconPath={sourceControl.threadProject?.faviconPath ?? null}
+      projectTitle={sourceControl.threadProject?.title ?? null}
+      providerEntry={identity.providerEntry}
+      showInstanceBadge={identity.showInstanceBadge}
+      terminalProcessCount={processes.runningTerminalIds.length}
+      terminalStatus={processes.terminalStatus}
+      thread={thread}
+      threadStatus={threadStatus}
+      cleanupBlockerTitle={cleanupBlockerTitle}
+      showCleanup={!hasActiveAnnotation}
+      openAsks={
+        thread.archivedAt === null && thread.deletedAt === null ? (
+          <SidebarOpenAsks
+            thread={scopeThreadRef(thread.environmentId, thread.id)}
+            hasPendingUserInput={thread.hasPendingUserInput}
+          />
+        ) : null
+      }
+      onOpenPullRequest={onOpenPullRequest}
+    />
   );
 }
 
@@ -75,6 +80,7 @@ export function createLastCodeThreadHoverContents(
     | "identity"
     | "familyPresentation"
     | "projectCwdFallback"
+    | "onOpenPullRequest"
   >,
 ) {
   const { thread } = input;

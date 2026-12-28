@@ -37,7 +37,6 @@ import {
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
-
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -63,6 +62,7 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
 import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { Button } from "../../ui/Button.tsx";
 
 type UsageView = UsageChartMetric | "limits";
 const TOKENS_LABEL = msg({ context: "usage view tab" })`Tokens`;
@@ -352,6 +352,30 @@ export function UsageScreen() {
   if (accessPrompts.length > 0) {
     add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
   } else if (showingLimits) {
+    if (limits.hasExternalSources || limits.quotaTargets.length > 1) {
+      add(
+        "quota-refresh",
+        <SectionCard title={m(msg("Refresh limits"))}>
+          {limits.quotaTargets.map((target) => (
+            <Button
+              key={target.id}
+              label={`${target.label} · ${target.environmentLabel}`}
+              tone="text"
+              disabled={limits.refreshing}
+              onPress={() => void limits.refresh(target)}
+            />
+          ))}
+          {limits.hasExternalSources && (
+            <Button
+              label={m(msg("Refresh external sources"))}
+              tone="text"
+              disabled={limits.refreshing}
+              onPress={() => void limits.refresh()}
+            />
+          )}
+        </SectionCard>,
+      );
+    }
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {
     add(
@@ -484,6 +508,7 @@ export function UsageScreen() {
       })),
     );
   });
+  const canPullToRefresh = showingLimits ? limits.canPullToRefresh : canReadDiagnostics;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -504,11 +529,11 @@ export function UsageScreen() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
-        {...(showingLimits || canReadDiagnostics
+        {...(canPullToRefresh
           ? {
               refreshControl: {
                 refreshing: showingLimits ? limits.refreshing : refreshingUsage,
-                onRefresh: showingLimits ? () => void limits.refresh() : refreshWindow,
+                onRefresh: showingLimits ? () => limits.refreshOnPull() : refreshWindow,
               },
             }
           : {})}

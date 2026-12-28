@@ -1,5 +1,6 @@
 import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -88,6 +89,7 @@ vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
 vi.mock(import("../localApi"), async (original) => {
   const api = {
     contextMenu: { show: state.choose },
+    persistence: { getClientSettings: async () => null },
     shell: { openExternal: state.openExternal },
   };
   return {
@@ -96,6 +98,14 @@ vi.mock(import("../localApi"), async (original) => {
     ensureLocalApi: (() => api) as never,
   };
 });
+vi.mock(import("./preview/previewHostingRecovery"), async (original) => ({
+  ...(await original()),
+  prepareHostedPreview: async (_threadRef: ScopedThreadRef, url: string) => ({
+    url,
+    managed: false,
+    restored: false,
+  }),
+}));
 vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
   ...(await original()),
   useFileMetadata: ((_id: unknown, path: string) =>
@@ -189,7 +199,12 @@ function setup() {
       await state.copy(await (await item.getType("text/plain")).text());
     }),
   );
-  stack.use(stubGlobal("desktopBridge", {}));
+  stack.use(
+    stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => false,
+      getLocalEnvironmentBootstraps: () => [],
+    }),
+  );
   return stack.move();
 }
 

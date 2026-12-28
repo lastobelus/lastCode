@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Dependency-free Action reporting for host scripts.
 import * as NodeBuffer from "node:buffer";
 
 import type { ActionProgress, ActionReport } from "@t3tools/contracts/actionResume";

@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { LastCodeOpenDocketReply } from "./lastcodeOpenDocket.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -250,7 +251,7 @@ export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
  */
-export const ResponseContextRecord = Schema.Struct({
+const AssistantResponseContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("response"),
   /** Where the response is and how it starts, as the reader saw it. */
@@ -268,6 +269,16 @@ export const ResponseContextRecord = Schema.Struct({
     ).check(Schema.isMaxLength(20)),
   ),
 });
+export type AssistantResponseContextRecord = typeof AssistantResponseContextRecord.Type;
+
+export const ResponseContextRecord = Schema.Union([
+  AssistantResponseContextRecord,
+  Schema.Struct({
+    ...recordBase,
+    kind: Schema.Literal("response"),
+    ask: LastCodeOpenDocketReply,
+  }),
+]);
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
 const isJson = Schema.is(Schema.Json);

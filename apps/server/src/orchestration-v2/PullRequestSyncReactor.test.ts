@@ -739,6 +739,8 @@ describe("PullRequestSyncReactor", () => {
         passedChecks: [],
         remarksThrough: NOW,
         remarkIds: [],
+        reactionKeys: [],
+        reactionCounts: {},
         conflicting: false,
         wakes: 0,
       };
@@ -992,6 +994,8 @@ describe("PullRequestSyncReactor", () => {
         passedChecks: ["test"],
         remarksThrough: NOW,
         remarkIds: [],
+        reactionKeys: [],
+        reactionCounts: {},
         conflicting: false,
         wakes: 0,
       };

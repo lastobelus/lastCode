@@ -7,6 +7,7 @@ import {
   MCP_APP_DOCUMENT_TIMEOUT_MS,
 } from "@t3tools/shared/mcpApp";
 
+import { prepareHostedPreview } from "~/components/preview/previewHostingRecovery";
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
 
@@ -62,6 +63,8 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
     expiresAt: Date.now() + 60 * 60_000,
   }),
 }));
+
+vi.mock(import("~/components/preview/previewHostingRecovery"), { spy: true });
 
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
@@ -260,7 +263,17 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
         DOCUMENT_PROOF,
       ),
     );
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const reservedTab = {
+      opener: {},
+      closed: false,
+      close: vi.fn(),
+      location: { replace: vi.fn() },
+      document: document.implementation.createHTMLDocument(),
+    };
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValueOnce(reservedTab as unknown as Window)
+      .mockReturnValue(null);
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -297,14 +310,24 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       value: { isActive: true, hasBeenActive: true },
     });
     try {
-      const loopbackReply = await tap("loopback", "http://127.0.0.1:4978/#/f/123");
-      expect(open).not.toHaveBeenCalled();
-      expect(loopbackReply.error?.message).toContain("localhost:4978");
+      const loopbackUrl = "http://127.0.0.1:4978/#/f/123";
+      vi.mocked(prepareHostedPreview).mockResolvedValueOnce({
+        url: loopbackUrl,
+        managed: false,
+        restored: false,
+      });
+      const loopbackReply = await tap("loopback", loopbackUrl);
+      expect(open).toHaveBeenCalledExactlyOnceWith("about:blank", "_blank");
+      expect(reservedTab.location.replace).not.toHaveBeenCalled();
+      expect(reservedTab.close).toHaveBeenCalledOnce();
+      expect(loopbackReply.error?.message).toBe("Environment environment is not connected.");
 
       const blockedReply = await tap("blocked", "https://example.com/docs");
-      expect(open).toHaveBeenCalledWith("", "_blank");
-      expect(blockedReply.error?.message).toBe("Unable to open link.");
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenLastCalledWith("about:blank", "_blank");
+      expect(blockedReply.error?.message).toBe("Unable to open link. Allow popups and try again.");
     } finally {
+      vi.mocked(prepareHostedPreview).mockRestore();
       Reflect.deleteProperty(navigator, "userActivation");
       open.mockRestore();
     }

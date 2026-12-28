@@ -43,6 +43,89 @@ const SentBatch = Schema.fromJsonString(
 type SentBatch = typeof SentBatch.Type;
 const decodeSentBatch = Schema.decodeSync(SentBatch);
 
+const decodeCopyBatch = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      api_key: Schema.String,
+      batch: Schema.Array(
+        Schema.Struct({
+          uuid: Schema.String,
+          event: Schema.String,
+          distinct_id: Schema.String,
+          timestamp: Schema.String,
+          properties: Schema.Record(Schema.String, Schema.Unknown),
+        }),
+      ),
+    }),
+  ),
+);
+
+const respondWithStatus = (status: number) => (request: HttpClientRequest.HttpClientRequest) =>
+  Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status })));
+
+const analyticsLayerWith = (
+  client: HttpClient.HttpClient,
+  env: NodeJS.ProcessEnv,
+  policy?: ManagedPolicyDocument,
+) =>
+  AnalyticsService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-copy-" }),
+        ConfigProvider.layer(
+          ConfigProvider.fromEnvRecord({ T3CODE_TELEMETRY_HOST: "http://localhost", ...env }),
+        ),
+        Layer.succeed(HostProcess.Environment, env),
+        Layer.succeed(HostProcess.Platform, "linux"),
+        Layer.succeed(HostProcess.Architecture, "arm64"),
+        Layer.succeed(HttpClient.HttpClient, client),
+        ManagedPolicy.layerTest(policy),
+      ),
+    ),
+  );
+
+const copyEnv = {
+  LASTCODE_TELEMETRY_COPY_HOST: "http://copy.example",
+  LASTCODE_TELEMETRY_COPY_KEY: "copy-key",
+};
+
+const isCopyRequest = (request: HttpClientRequest.HttpClientRequest) =>
+  request.url.startsWith("http://copy.example/");
+
+const readJsonBody = ({ body }: HttpClientRequest.HttpClientRequest) => {
+  if (body._tag !== "Uint8Array") assert.fail("Expected a JSON body");
+  return new TextDecoder().decode(body.body);
+};
+
+const assertMatchingCopy = (requests: ReadonlyArray<HttpClientRequest.HttpClientRequest>) => {
+  const upstream = requests.filter((request) => !isCopyRequest(request));
+  const copies = requests.filter(isCopyRequest);
+  assert.equal(upstream.length, 1);
+  assert.equal(copies.length, 1);
+  assert.equal(upstream[0]!.url, "http://localhost/v2/events");
+  assert.equal(copies[0]!.url, "http://copy.example/batch/");
+  const sent = decodeSentBatch(readJsonBody(upstream[0]!));
+  const copy = decodeCopyBatch(readJsonBody(copies[0]!));
+  assert.equal(copy.api_key, "copy-key");
+  assert.deepEqual(
+    copy.batch.map(({ distinct_id, properties, ...event }) => {
+      assert.equal(distinct_id, sent.installId);
+      assert.equal(properties.installId, sent.installId);
+      assert.notProperty(properties, "rawModel");
+      assert.notProperty(properties, "repo");
+      return {
+        ...event,
+        properties: {
+          provider: properties.provider,
+          model: properties.model,
+          inputTokens: properties.inputTokens,
+        },
+      };
+    }),
+    sent.events,
+  );
+};
+
 interface Harness {
   readonly env?: NodeJS.ProcessEnv;
   readonly policy?: ManagedPolicyDocument;
@@ -228,6 +311,174 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           fingerprint: undefined,
         },
       );
+    }),
+  );
+
+  it.effect(
+    "copies the same tier-projected events only when both destination settings are present",
+    () =>
+      Effect.gen(function* () {
+        const cases: ReadonlyArray<NodeJS.ProcessEnv> = [
+          {},
+          { LASTCODE_TELEMETRY_COPY_HOST: copyEnv.LASTCODE_TELEMETRY_COPY_HOST },
+          { LASTCODE_TELEMETRY_COPY_KEY: copyEnv.LASTCODE_TELEMETRY_COPY_KEY },
+          { ...copyEnv, LASTCODE_TELEMETRY_COPY_HOST: " " },
+          copyEnv,
+          { ...copyEnv, LASTCODE_TELEMETRY_COPY_HOST: "http://copy.example/" },
+        ];
+        for (const env of cases) {
+          const requests: HttpClientRequest.HttpClientRequest[] = [];
+          const client = HttpClient.make((request) => {
+            requests.push(request);
+            return respondWithStatus(204)(request);
+          });
+          yield* Effect.gen(function* () {
+            const analytics = yield* AnalyticsService.AnalyticsService;
+            assert.isTrue(
+              yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: 7 }),
+            );
+            yield* analytics.flush;
+            yield* TestClock.adjust("10 seconds");
+          }).pipe(Effect.provide(analyticsLayerWith(client, env)));
+          const configured =
+            env.LASTCODE_TELEMETRY_COPY_HOST?.trim() && env.LASTCODE_TELEMETRY_COPY_KEY;
+          assert.equal(requests.filter((request) => !isCopyRequest(request)).length, 1);
+          assert.equal(requests.filter(isCopyRequest).length, configured ? 1 : 0);
+          if (configured) assertMatchingCopy(requests);
+        }
+      }),
+  );
+
+  it.effect("discovers the copy destination after desktop startup", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+      const requests: HttpClientRequest.HttpClientRequest[] = [];
+      const client = HttpClient.make((request) => {
+        requests.push(request);
+        return respondWithStatus(204)(request);
+      });
+      yield* Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        assert.isFalse(
+          yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: 1 }),
+        );
+        Object.assign(env, copyEnv);
+        delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+        assert.isTrue(
+          yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: 2 }),
+        );
+        yield* analytics.flush;
+        yield* TestClock.adjust("10 seconds");
+        assertMatchingCopy(requests);
+        assert.deepEqual(
+          decodeSentBatch(
+            readJsonBody(requests.find((request) => !isCopyRequest(request))!),
+          ).events.map(({ properties }) => properties.inputTokens),
+          [2],
+        );
+      }).pipe(Effect.provide(analyticsLayerWith(client, env)));
+    }),
+  );
+
+  it.effect("applies opt-out and managed policy to the copy", () =>
+    Effect.gen(function* () {
+      const policy = { schemaVersion: 1, organization: "Example Corp" } as const;
+      for (const [env, managedPolicy] of [
+        [{ ...copyEnv, T3CODE_TELEMETRY_ENABLED: "false" }, undefined],
+        [
+          { ...copyEnv, T3CODE_TELEMETRY_ENABLED: "true" },
+          { ...policy, limits: { telemetry: false } },
+        ],
+      ] as const) {
+        const requests: string[] = [];
+        const client = HttpClient.make((request) => {
+          requests.push(request.url);
+          return respondWithStatus(204)(request);
+        });
+        yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          assert.isFalse(yield* analytics.record("provider.turn.completed", TURN));
+          yield* analytics.flush;
+          yield* TestClock.adjust("10 seconds");
+        }).pipe(Effect.provide(analyticsLayerWith(client, env, managedPolicy)));
+        assert.deepEqual(requests, []);
+      }
+
+      const env: NodeJS.ProcessEnv = {
+        ...copyEnv,
+        T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+      };
+      const requests: string[] = [];
+      const client = HttpClient.make((request) => {
+        requests.push(request.url);
+        return respondWithStatus(204)(request);
+      });
+      yield* Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+        env.T3CODE_TELEMETRY_ENABLED = "true";
+        assert.isTrue(yield* analytics.record("provider.turn.completed", TURN));
+        env.T3CODE_TELEMETRY_ENABLED = "false";
+        yield* analytics.flush;
+        yield* TestClock.adjust("10 seconds");
+        delete env.T3CODE_TELEMETRY_ENABLED;
+        yield* TestClock.adjust("10 seconds");
+      }).pipe(Effect.provide(analyticsLayerWith(client, env)));
+      assert.deepEqual(requests, []);
+    }),
+  );
+
+  it.effect("a stalled copy does not hold up upstream delivery", () =>
+    Effect.gen(function* () {
+      const copyStarted = yield* Deferred.make<void>();
+      const releaseCopy = yield* Deferred.make<void>();
+      const upstreamRequests: HttpClientRequest.HttpClientRequest[] = [];
+      const client = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          if (isCopyRequest(request)) {
+            yield* Deferred.succeed(copyStarted, undefined);
+            yield* Deferred.await(releaseCopy);
+            return yield* respondWithStatus(503)(request);
+          }
+          upstreamRequests.push(request);
+          return yield* respondWithStatus(204)(request);
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: 1 });
+        yield* TestClock.adjust("10 seconds");
+        yield* Deferred.await(copyStarted);
+        yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: 2 });
+        yield* analytics.flush;
+        assert.deepEqual(
+          upstreamRequests.flatMap((request) =>
+            decodeSentBatch(readJsonBody(request)).events.map(
+              ({ properties }) => properties.inputTokens,
+            ),
+          ),
+          [1, 2],
+        );
+        yield* Deferred.succeed(releaseCopy, undefined);
+      }).pipe(Effect.provide(analyticsLayerWith(client, copyEnv)));
+    }),
+  );
+
+  it.effect("upstream failures do not prevent copy delivery", () =>
+    Effect.gen(function* () {
+      const requests: HttpClientRequest.HttpClientRequest[] = [];
+      const client = HttpClient.make((request) => {
+        requests.push(request);
+        return respondWithStatus(isCopyRequest(request) ? 204 : 503)(request);
+      });
+      yield* Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        yield* analytics.record("provider.turn.completed", { ...TURN, inputTokens: 1 });
+        yield* analytics.flush;
+        yield* TestClock.adjust("10 seconds");
+        assert.isTrue(requests.some(isCopyRequest));
+        assert.isTrue(requests.some((request) => !isCopyRequest(request)));
+      }).pipe(Effect.provide(analyticsLayerWith(client, copyEnv)));
     }),
   );
 

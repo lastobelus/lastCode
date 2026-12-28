@@ -7,6 +7,7 @@ import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
 import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
+import { resolveDialogBackdropStyle } from "~/components/ui/dialog-styles";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
@@ -28,6 +29,7 @@ type SheetLayer = "page" | "navigation";
 
 function SheetBackdrop({
   className,
+  style,
   layer = "page",
   ...props
 }: SheetPrimitive.Backdrop.Props & { layer?: SheetLayer }) {
@@ -39,6 +41,9 @@ function SheetBackdrop({
         className,
       )}
       data-slot="sheet-backdrop"
+      style={(state) =>
+        resolveDialogBackdropStyle(state.open, typeof style === "function" ? style(state) : style)
+      }
       {...props}
     />
   );
