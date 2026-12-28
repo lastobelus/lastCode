@@ -11,14 +11,15 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import { isElectron } from "~/env";
 import {
   applyPreviewServerEvent,
   previewStateAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
 } from "~/previewStateStore";
-import { isElectron } from "~/env";
 import { previewEnvironment } from "~/state/preview";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 class PreviewSessionThreadKeyParseError extends Schema.TaggedError<PreviewSessionThreadKeyParseError>()(
   "PreviewSessionThreadKeyParseError",
@@ -59,12 +60,24 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
     });
 
     return Atom.make((get) => {
+      const hostAppliesEvents =
+        isElectron && threadRef.environmentId === get(primaryEnvironmentIdAtom);
       let disposed = false;
       let reconciled = false;
       let eventsVersion = 0;
 
       const reconcileSessions = (result: Atom.Type<typeof sessionsAtom>) => {
         if (result.waiting || !AsyncResult.isSuccess(result)) return;
+        const currentEpoch = readThreadPreviewState(threadRef).serverEpoch;
+        // The desktop host owns epoch changes, including when a retired query finishes late.
+        // Other environments adopt their new epoch from the completed thread list.
+        if (
+          hostAppliesEvents &&
+          currentEpoch !== null &&
+          result.value.serverEpoch !== currentEpoch
+        ) {
+          return;
+        }
         reconcilePreviewServerSessions(threadRef, result.value);
         if (!readThreadPreviewState(threadRef).listLoaded) {
           // An event overtook the initial list; retry before using the partial index for surface cleanup.
@@ -74,14 +87,18 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
         }
       };
 
-      const applyLatestEvent = (result: Atom.Type<typeof eventsAtom>) => {
+      const applyLatestEvent = (
+        result: Atom.Type<typeof eventsAtom>,
+        options: { replay?: boolean } = {},
+      ) => {
         if (!AsyncResult.isSuccess(result) || result.value.threadId !== threadRef.threadId) return;
         const currentEpoch = readThreadPreviewState(threadRef).serverEpoch;
         if (currentEpoch !== null && currentEpoch !== result.value.serverEpoch) {
           get.refresh(sessionsAtom);
           return;
         }
-        applyPreviewServerEvent(threadRef, result.value);
+        // The persistent host already applies this desktop's primary-server events.
+        if (!hostAppliesEvents) applyPreviewServerEvent(threadRef, result.value, options);
       };
 
       get.addFinalizer(() => {
@@ -94,14 +111,21 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
       });
       get.subscribe(eventsAtom, (result) => {
         eventsVersion += 1;
-        applyLatestEvent(result);
+        // The server's PubSub does not replay. The retained value is historical
+        // even if the atom re-emits it while reconnecting.
+        applyLatestEvent(result, {
+          replay:
+            AsyncResult.isSuccess(initialEvent) &&
+            AsyncResult.isSuccess(result) &&
+            result.value === initialEvent.value,
+        });
       });
       get.mount(sessionsAtom);
       get.mount(eventsAtom);
       queueMicrotask(() => {
         if (disposed) return;
         if (!reconciled) reconcileSessions(get.once(sessionsAtom));
-        if (eventsVersion === 0) applyLatestEvent(initialEvent);
+        if (eventsVersion === 0) applyLatestEvent(initialEvent, { replay: true });
       });
     }).pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(`preview:session-sync:${threadKey}`));
   });

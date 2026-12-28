@@ -8,12 +8,46 @@ const root = path.join(os.homedir(), ".t3", "device");
 const state = path.join(root, "hosts", owner);
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { encoding: "utf8", timeout: 30000, ...options });
+// Only a missing record allows recovery to treat an owned runtime as absent.
 const read = (file) => {
+  let raw;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return null;
+    raw = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
   }
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Invalid device runtime state at " + file);
+  return value;
+};
+const readHub = (file) => {
+  const value = read(file);
+  if (
+    value &&
+    (typeof value.owner !== "string" ||
+      !Number.isInteger(value.pid) ||
+      !Number.isInteger(value.port) ||
+      typeof value.entryPath !== "string" ||
+      (value.token !== undefined && typeof value.token !== "string"))
+  ) {
+    throw Error("Invalid device hub state at " + file);
+  }
+  return value;
+};
+const readDaemon = (file) => {
+  const value = read(file);
+  if (
+    value &&
+    (!Number.isInteger(value.httpPort) ||
+      typeof value.token !== "string" ||
+      (value.pid !== undefined && !Number.isInteger(value.pid)) ||
+      (value.version !== undefined && typeof value.version !== "string"))
+  ) {
+    throw Error("Invalid agent-device daemon state at " + file);
+  }
+  return value;
 };
 const write = (file, value) => {
   const tmp = file + "." + process.pid;
@@ -68,11 +102,11 @@ const versions = () => {
       "expo-device-hub",
       hubVersion,
       "dist/server/cli.mjs",
-      read(path.join(state, "hub.json")),
+      readHub(path.join(state, "hub.json")),
     ),
     agent: toolVersions("agent-device", agentVersion, "bin/agent-device.mjs", {
       ...read(path.join(state, "agent.json")),
-      ...read(path.join(state, "daemon.json")),
+      ...readDaemon(path.join(state, "daemon.json")),
     }),
   };
   return result.hub && result.agent ? result : undefined;
@@ -258,40 +292,48 @@ async function install(name, version, entry) {
     const hubFile = path.join(state, "hub.json");
     const daemonFile = path.join(state, "daemon.json");
     const agentFile = path.join(state, "agent.json");
+    const agentLauncher = () =>
+      read(agentFile)?.entryPath ||
+      path.join(
+        root,
+        "tools",
+        "agent-device@" + agentVersion,
+        "node_modules",
+        "agent-device",
+        "bin",
+        "agent-device.mjs",
+      );
     const stopAgent = () => {
-      const entry =
-        read(agentFile)?.entryPath ||
-        path.join(
-          root,
-          "tools",
-          "agent-device@" + agentVersion,
-          "node_modules",
-          "agent-device",
-          "bin",
-          "agent-device.mjs",
-        );
+      const entry = agentLauncher();
       if (fs.existsSync(entry))
         return run(process.execPath, [entry, "daemon", "stop", "--state-dir", state]).status === 0;
       // A running daemon outlives its deleted CLI, so without one only a recorded pid that is gone counts as stopped.
-      const pid = read(daemonFile)?.pid;
+      const pid = readDaemon(daemonFile)?.pid;
       return Number.isSafeInteger(pid) && pid > 0 && !maintenanceAlive(pid);
     };
     if (mode === "stop" || mode === "stop-agent") {
-      const hub = read(hubFile);
+      const hub = mode === "stop" ? readHub(hubFile) : null;
       try {
         if (mode === "stop" && hub && hub.owner === owner) {
           await stopHub(hub);
           fs.rmSync(hubFile, { force: true });
         }
       } finally {
-        stopAgent();
+        const entry = agentLauncher();
+        if (readDaemon(daemonFile)) {
+          if (!fs.existsSync(entry))
+            throw Error("The installed agent-device launcher is unavailable.");
+          const stopped = run(process.execPath, [entry, "daemon", "stop", "--state-dir", state]);
+          if (stopped.status !== 0) throw Error("Could not stop the previous agent-device daemon.");
+          fs.rmSync(daemonFile, { force: true });
+        }
       }
       return;
     }
     // A start without agent tools means the server holds no claims, so a daemon still here is
     // orphaned. Agent access was turned off while the tunnel was down, or a server crashed.
     // Close skips the release when start returns no endpoint, so the claims must end here.
-    if (mode === "start" && read(daemonFile)) {
+    if (mode === "start" && readDaemon(daemonFile)) {
       if (!stopAgent()) throw Error("Could not stop the agent-device daemon in " + state);
       fs.rmSync(daemonFile, { force: true });
     }
@@ -321,7 +363,7 @@ async function install(name, version, entry) {
     ]
       .filter(Boolean)
       .join(" ");
-    let hub = read(hubFile);
+    let hub = readHub(hubFile);
     // A hub recorded without a token predates --require-token and is replaced.
     if (
       !hub ||
@@ -416,14 +458,16 @@ async function install(name, version, entry) {
     let agentResult = {};
     if (mode === "agent-start") {
       const agentEntry = await install("agent-device", agentVersion, "bin/agent-device.mjs");
-      const previousAgent = read(agentFile)?.entryPath;
-      let daemon = read(daemonFile);
+      const previousAgent = read(agentFile);
+      let daemon = readDaemon(daemonFile);
       if (
         daemon &&
-        (previousAgent !== agentEntry || !(await healthy(daemon.httpPort, "/health")))
+        (previousAgent?.entryPath !== agentEntry ||
+          previousAgent?.runtimeId !== agentRuntimeId ||
+          !(await healthy(daemon.httpPort, "/health")))
       ) {
         const stopped = run(process.execPath, [
-          previousAgent || agentEntry,
+          previousAgent?.entryPath || agentEntry,
           "daemon",
           "stop",
           "--state-dir",
@@ -446,11 +490,11 @@ async function install(name, version, entry) {
         delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
         delete env.AGENT_DEVICE_CONFIG;
         run(process.execPath, [agentEntry, "devices", "--json"], { env });
-        daemon = read(daemonFile);
+        daemon = readDaemon(daemonFile);
       }
       if (!daemon || !(await healthy(daemon.httpPort, "/health")))
         throw Error("agent-device daemon did not become ready in " + state);
-      write(agentFile, { entryPath: agentEntry });
+      write(agentFile, { entryPath: agentEntry, runtimeId: agentRuntimeId });
       agentResult = { daemonPort: daemon.httpPort, token: daemon.token, entryPath: agentEntry };
     }
     const vendor = path.resolve(path.dirname(hubEntry), "../../vendor/serve-sim/dist");

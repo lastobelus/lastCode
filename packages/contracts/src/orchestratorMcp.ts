@@ -487,8 +487,9 @@ export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBa
 export const OrchestratorMcpThreadListItem = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  environmentId: EnvironmentId,
+  link: Schema.String,
   title: Schema.String,
-  link: Schema.optional(Schema.String),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
   status: OrchestratorMcpThreadStatus,
@@ -563,9 +564,12 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
 
 export const OrchestratorMcpThreadReadInput = Schema.Struct({
-  environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId.annotate({
     description: "Thread id (last segment of `t3-thread://v2/<envId>/<threadId>`).",
+  }),
+  environmentId: Schema.optional(EnvironmentId).annotate({
+    description:
+      "Optional owning environment. Omit to try this environment, then the client’s other connected environments. Use the returned environmentId for subsequent pages.",
   }),
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
@@ -582,9 +586,10 @@ export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInp
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
   threadId: ThreadId,
+  environmentId: EnvironmentId,
+  link: Schema.String,
   projectId: ProjectId,
   title: Schema.String,
-  link: Schema.optional(Schema.String),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
   status: OrchestratorMcpThreadStatus,
@@ -720,6 +725,22 @@ export const OrchestratorMcpThreadReadPage = Schema.Struct({
   items: Schema.Array(OrchestratorMcpThreadReadItem),
 });
 export type OrchestratorMcpThreadReadPage = typeof OrchestratorMcpThreadReadPage.Type;
+
+/** Read requests forwarded through an authenticated client’s existing connections. */
+export const ThreadReadRequest = Schema.Struct({
+  connectionId: TrimmedNonEmptyString,
+  requestId: TrimmedNonEmptyString,
+  input: OrchestratorMcpThreadReadInput,
+});
+export type ThreadReadRequest = typeof ThreadReadRequest.Type;
+
+export const ThreadReadResponse = Schema.Struct({
+  connectionId: TrimmedNonEmptyString,
+  requestId: TrimmedNonEmptyString,
+  result: Schema.NullOr(OrchestratorMcpThreadReadResult),
+  unavailableEnvironmentIds: Schema.Array(EnvironmentId),
+});
+export type ThreadReadResponse = typeof ThreadReadResponse.Type;
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
@@ -1323,6 +1344,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
   "OrchestratorMcpFailure",
   {
     code: Schema.Literals([
+      "environment_unavailable",
       "capability_denied",
       "parent_not_active",
       "provider_unavailable",

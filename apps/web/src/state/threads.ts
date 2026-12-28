@@ -49,12 +49,6 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
 );
-const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
-export const environmentThreadStateAtom = environmentThreads.stateAtom;
-export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
-  environmentThreads.stateAtom,
-);
-
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the
 // host took the message, so the send settles instead of holding the composer and the thread's queue.
 export const startComposerTurn: typeof threadEnvironment.startTurn = {
@@ -95,6 +89,13 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
+const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, (ref) =>
+  Atom.map(environmentThreadShells.threadShellAtom(ref), (thread) => thread !== null),
+);
+export const environmentThreadStateAtom = environmentThreads.stateAtom;
+export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
+  environmentThreads.stateAtom,
+);
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

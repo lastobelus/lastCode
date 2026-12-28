@@ -131,12 +131,10 @@ export function followPreviewSessions(
   );
   if (panelTabId && !state.sessions[panelTabId]) {
     // The preview store picks its own fallback tab, which can differ from the panel's.
-    const next = selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
-      threadRef,
-    );
-    if (next?.kind === "preview" && next.resourceId)
-      setActivePreviewTab(threadRef, next.resourceId);
+    const next = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef);
+    if (next?.kind === "preview" && next.resourceId) {
+      setActivePreviewTab(threadRef, next.resourceId, { consumeOpenFocus: false });
+    }
   }
   const hostRef = rightPanelHostRef(threadRef);
   for (const floatRef of hostRef === threadRef ? [threadRef] : [threadRef, hostRef]) {

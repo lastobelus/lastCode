@@ -371,6 +371,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  threadCreated?: Queue.Dequeue<void>,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -459,6 +460,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
+  let retainSnapshot = true;
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
@@ -487,7 +489,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+      resumeCache.snapshot = retainSnapshot && (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
@@ -532,7 +534,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               return;
             committed = { ...committed, persisted: true };
             if (resumeCache?.owner === owner) {
-              resumeCache.snapshot = registered ? committed : undefined;
+              resumeCache.snapshot = registered && retainSnapshot ? committed : undefined;
             }
           }),
         ),
@@ -665,6 +667,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence,
       };
     });
+    retainSnapshot = true;
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
@@ -1753,7 +1756,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
+    Option.exists(initialState.data, (thread) =>
       thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
     ),
   );
@@ -1867,12 +1870,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
+              // A lookup can precede creation. Only a deletion event is a durable tombstone.
+              retainSnapshot = false;
               if (current.status !== "deleted") yield* setDeleted();
-              // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
-              yield* Effect.sleep(
+              const backoff = Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );
+              yield* threadCreated === undefined
+                ? backoff
+                : Effect.raceFirst(backoff, Queue.take(threadCreated));
               yield* Queue.offer(resubscribes, undefined);
               return yield* Effect.never;
             }
@@ -1985,7 +1992,10 @@ export class EnvironmentThreads extends Context.Service<
     /** With onlyIfOpen, leave an unopened thread alone and return an empty stream. */
     readonly changes: (
       ref: ScopedThreadRef,
-      options?: { readonly onlyIfOpen: boolean },
+      options?: {
+        readonly onlyIfOpen?: boolean;
+        readonly threadCreated?: Stream.Stream<void>;
+      },
     ) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
@@ -2082,6 +2092,7 @@ const make = Effect.gen(function* () {
         resume.snapshot = undefined;
         resume.owner = undefined;
       }
+      const threadCreated = yield* Queue.sliding<void>(1);
       activeStateKeys.add(key);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -2096,7 +2107,7 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume, threadCreated).pipe(Effect.map(SubscriptionRef.changes)),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2111,7 +2122,7 @@ const make = Effect.gen(function* () {
         Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,
       );
-      return state;
+      return { state, threadCreated };
     }),
     // A thread's subscription and its large projection go when its last reader leaves.
     idleTimeToLive: 0,
@@ -2119,14 +2130,27 @@ const make = Effect.gen(function* () {
   return EnvironmentThreads.of({
     changes: (ref, options) => {
       const key = threadKey(ref);
-      if (!options?.onlyIfOpen)
-        return Stream.unwrap(Effect.map(RcMap.get(states, key), SubscriptionRef.changes));
+      const opened = options?.onlyIfOpen
+        ? RcMap.getOption(states, key)
+        : Effect.map(RcMap.get(states, key), Option.some);
+      const created = options?.threadCreated;
       return Stream.unwrap(
         Effect.map(
-          RcMap.getOption(states, key),
+          opened,
           Option.match({
             onNone: () => Stream.empty,
-            onSome: (state) => SubscriptionRef.changes(state),
+            onSome: ({ state, threadCreated }) => {
+              const changes = SubscriptionRef.changes(state);
+              return created === undefined
+                ? changes
+                : Stream.merge(
+                    changes,
+                    created.pipe(
+                      Stream.tap(() => Queue.offer(threadCreated, undefined)),
+                      Stream.drain,
+                    ),
+                  );
+            },
           }),
         ),
       );

@@ -32,6 +32,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { v2Now, v2Projection, v2ThreadId } from "../../src/state/orchestrationV2TestFixtures.ts";
@@ -127,6 +128,7 @@ interface ThreadExpectSpec {
   readonly sequence?: number;
   readonly minSequence?: number;
   readonly title?: string;
+  readonly projection?: OrchestrationV2ThreadProjection;
   readonly sameProjectionAs?: string;
   readonly history?: Partial<EnvironmentThreadState["history"]>;
   readonly visibleItems?: ReadonlyArray<string>;
@@ -186,6 +188,7 @@ const makeBoxContext = Effect.fn("ThreadStory.makeBoxContext")(function* () {
           readonly registry: AtomRegistry.AtomRegistry;
           readonly details: ReturnType<typeof createEnvironmentThreadDetailAtoms>;
           readonly mounted: Map<ThreadId, () => void>;
+          readonly existsAtom: (threadId: ThreadId) => Atom.Writable<boolean>;
         }
       | undefined,
     liveThreads: new Map<
@@ -304,6 +307,7 @@ const matchesSpec = (cur: EnvironmentThreadState, spec: ThreadExpectSpec): boole
   }
   const needsData =
     spec.title !== undefined ||
+    spec.projection !== undefined ||
     spec.visibleItems !== undefined ||
     spec.visibleItemsInclude !== undefined ||
     spec.turnItems !== undefined;
@@ -341,6 +345,7 @@ const assertThreadExpect = (
 
   const data = () => Option.getOrThrow(cur.data);
   if (spec.title !== undefined) expect(data().thread.title).toBe(spec.title);
+  if (spec.projection !== undefined) expect(data()).toEqual(spec.projection);
   if (spec.sameProjectionAs !== undefined) {
     expect(data()).toBe(
       requireEntry(
@@ -859,11 +864,15 @@ export const Thread = {
             defaultIdleTTL: 60_000,
             timeoutResolution: 1,
           });
-          const raw = createEnvironmentThreadStateAtoms(yield* makeAtomRuntime(state));
+          const existsAtom = Atom.family((_threadId: ThreadId) => Atom.make(false));
+          const raw = createEnvironmentThreadStateAtoms(yield* makeAtomRuntime(state), (ref) =>
+            existsAtom(ref.threadId),
+          );
           ctx.warmAtoms = {
             registry,
             details: createEnvironmentThreadDetailAtoms(raw.stateAtom),
             mounted: new Map(),
+            existsAtom,
           };
         }
         const atom = ctx.warmAtoms.details.stateAtom({
@@ -873,6 +882,12 @@ export const Thread = {
         ctx.warmAtoms.mounted.set(threadId, ctx.warmAtoms.registry.mount(atom));
       }),
     ),
+
+  confirmCreation: (box: HostRef, threadId: ThreadId): StoryStep =>
+    doStep(`shell on ${box.environmentId} confirms thread ${threadId}`, (state) => {
+      const atoms = requireEntry(boxStore.require(state, box).warmAtoms, "No mounted thread atoms");
+      atoms.registry.set(atoms.existsAtom(threadId), true);
+    }),
 
   unmount: (box: HostRef, threadId: ThreadId = THREAD_ID): StoryStep =>
     doStep(`unmount thread ${threadId} on ${box.environmentId}`, (state) => {
@@ -936,6 +951,16 @@ export const Thread = {
   push: (box: HostRef, ...items: ReadonlyArray<OrchestrationV2ThreadStreamItemType>): StoryStep =>
     doStep(`host ${box.environmentId} pushes ${items.length} thread item(s)`, (state) => {
       requireSub(state, box).send(...items);
+    }),
+
+  rejectSub: (box: HostRef, message: string): StoryStep =>
+    doStep(`host ${box.environmentId} rejects the thread subscription`, (state) => {
+      const sub = requireSub(state, box);
+      sub.die(message);
+      // A server-side exit ends the recorded request without a client interrupt frame.
+      return Deferred.succeed(sub.interrupted, undefined).pipe(
+        Effect.andThen(Deferred.await(sub.closed)),
+      );
     }),
 
   pushOn: (

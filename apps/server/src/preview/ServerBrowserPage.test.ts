@@ -99,10 +99,12 @@ describe("server browser capture deadlines", () => {
         });
       const evaluation = control.agent("agent", () =>
         ServerBrowserPage.evaluate(
-          new NodeEvents.EventEmitter() as unknown as Page,
           cdp,
           { expression: "document.title" },
-          1_000,
+          {
+            page: new NodeEvents.EventEmitter() as unknown as Page,
+            timeoutMs: 1_000,
+          },
         ),
       );
 
@@ -125,6 +127,23 @@ describe("server browser capture deadlines", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("native viewport", () => {
+  it("uses the CDP guest dimensions and captures without clip scaling", async () => {
+    const page = { viewportSize: () => null } as unknown as Page;
+    const send = vi.fn(async (method: string) =>
+      method === "Page.getLayoutMetrics"
+        ? { cssVisualViewport: { clientWidth: 390, clientHeight: 844, pageX: 20, pageY: 30 } }
+        : { data: "image" },
+    );
+    const cdp = { send } as unknown as CDPSession;
+    expect(await ServerBrowserPage.viewportSize(page, cdp)).toEqual({ width: 390, height: 844 });
+    expect(await ServerBrowserPage.captureViewport(cdp, { format: "png" })).toBe("image");
+    expect(send).toHaveBeenLastCalledWith("Page.captureScreenshot", {
+      format: "png",
+    });
   });
 });
 
@@ -422,6 +441,7 @@ describe("server browser element refs", () => {
     );
     expect(result.visibleText).not.toContain("editable-pass");
     expect(result.visibleText).toContain("Order ••••••••-2");
+    expect(tree).toMatch(/row "password: •+"/);
     expect(tree).toMatch(/textbox "Username" [^\n]*: maria$/m);
     const line = tree.split("\n").find((line) => line.includes('textbox "Password"'));
     expect(line).toMatch(/: •+$/);
@@ -512,20 +532,18 @@ describe("server browser element refs", () => {
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
-      page,
       cdp,
       { expression: "await Promise.resolve(); document.title" },
-      5_000,
+      { page, timeoutMs: 5_000 },
     );
     expect(result).toBe("Ready");
   });
 
   it("still awaits the promise an async function returns", async () => {
     const result = await ServerBrowserPage.evaluate(
-      page,
       cdp,
       { expression: "(async () => { await 0; return 1 })()" },
-      5_000,
+      { page, timeoutMs: 5_000 },
     );
     expect(result).toBe(1);
   });
@@ -538,16 +556,24 @@ describe("server browser element refs", () => {
     });
     await page.goto("http://preview.test/");
     const evaluation = ServerBrowserPage.evaluate(
-      page,
       cdp,
       {
         expression:
           "(async () => { const r = await fetch('/api', { method: 'POST' }); return r.json() })()",
       },
-      5_000,
+      { page, timeoutMs: 5_000 },
     );
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
+  });
+
+  it("stops an evaluation at its deadline so the page answers the next one", async () => {
+    await expect(
+      ServerBrowserPage.evaluate(cdp, { expression: "for (;;) {}" }, { timeoutMs: 200 }),
+    ).rejects.toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    expect(
+      await ServerBrowserPage.evaluate(cdp, { expression: "1 + 1" }, { timeoutMs: 2_000 }),
+    ).toBe(2);
   });
 });
 

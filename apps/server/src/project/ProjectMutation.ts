@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectMutation } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 
@@ -9,6 +10,7 @@ type ProjectMutations = Pick<ProjectService["Service"], "create" | "delete" | "u
 export const projectMutationOperation = Effect.fn("projectMutationOperation")(function* (
   projects: ProjectMutations,
   mutation: ProjectMutation,
+  afterDelete?: (projectId: ProjectId) => Effect.Effect<void>,
 ) {
   switch (mutation.type) {
     case "project.create":
@@ -57,17 +59,20 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       });
 
     case "project.delete":
-      return yield* projects.delete({
-        commandId: mutation.commandId,
-        projectId: mutation.projectId,
-        ...(mutation.force === undefined ? {} : { force: mutation.force }),
-        ...(mutation.expectedThreadIds === undefined
-          ? {}
-          : { expectedThreadIds: mutation.expectedThreadIds }),
-        ...(mutation.snapshotSequence === undefined
-          ? {}
-          : { snapshotSequence: mutation.snapshotSequence }),
-      });
+      return yield* projects.delete(
+        {
+          commandId: mutation.commandId,
+          projectId: mutation.projectId,
+          ...(mutation.force === undefined ? {} : { force: mutation.force }),
+          ...(mutation.expectedThreadIds === undefined
+            ? {}
+            : { expectedThreadIds: mutation.expectedThreadIds }),
+          ...(mutation.snapshotSequence === undefined
+            ? {}
+            : { snapshotSequence: mutation.snapshotSequence }),
+        },
+        afterDelete?.(mutation.projectId),
+      );
   }
 });
 
@@ -79,8 +84,7 @@ export const mutateProjectWithClone = Effect.fn("mutateProjectWithClone")(functi
 ) {
   if (mutation.type !== "project.delete")
     return yield* projectMutationOperation(projects, mutation);
-  return yield* projectMutationOperation(projects, mutation).pipe(
-    Effect.tap(() => clones.discard(mutation.projectId)),
+  return yield* projectMutationOperation(projects, mutation, clones.discard).pipe(
     Effect.uninterruptible,
   );
 });

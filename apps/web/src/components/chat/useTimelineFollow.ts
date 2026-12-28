@@ -21,6 +21,7 @@ import {
   animatePageScroll,
   createPageScrollController,
   getPageScrollEnv,
+  getTimelinePageScrollDistancePx,
   type PageScrollKey,
   type TimelineScrollKey,
 } from "./pageScrollController";
@@ -122,7 +123,8 @@ function createTimelineFollowStore() {
     attachComposerOverlay: (element: HTMLElement | null) => {
       composerOverlay = element;
     },
-    readComposerOverlayHeight: () => composerOverlay?.getBoundingClientRect().height ?? 0,
+    readPageScrollDistancePx: (viewport: HTMLElement) =>
+      getTimelinePageScrollDistancePx(viewport, composerOverlay),
     dispatch: (visit: TimelineFollowVisit, event: TimelineFollowEvent) => {
       const before = read(visit);
       const after = transitionTimelineFollow(before, event);
@@ -333,21 +335,33 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       composerInset: composerTimelineInset,
       anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET,
     });
-  const pageScrollControllerRef = useRef<ReturnType<typeof createPageScrollController> | null>(
-    null,
-  );
   const handlePageScrollStart = useStableCallback((key: PageScrollKey) => {
     if ((key === "PageUp" && timelineRealContentOverflowsViewport()) || !isTimelineAtLogicalEnd()) {
       // Through the viewport, so a running position restore stops too.
       viewportRef.current?.navigate({ releasesFollow: true });
     }
   });
+  // Releasing follow changes the list's ref callback. Its detach/attach cycle
+  // must not cancel the page animation that triggered that render.
+  const readPageScrollContainer = useStableCallback(() => viewportRef.current?.scrollNode ?? null);
+  const [pageScrollController] = useState(() =>
+    createPageScrollController({
+      getContainer: readPageScrollContainer,
+      getPageScrollDistancePx: () => {
+        const viewport = readPageScrollContainer();
+        return viewport ? followStore.readPageScrollDistancePx(viewport) : 0;
+      },
+      onScrollStart: handlePageScrollStart,
+    }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/exhaustive-effect-dependencies -- visit keys animation cleanup before another thread reuses the viewport, and on unmount
+  useLayoutEffect(() => () => pageScrollController.dispose(), [pageScrollController, visit]);
   const onComposerPageScrollKeyUp = (key: string) => {
-    pageScrollControllerRef.current?.handleKeyUp(key);
+    pageScrollController.handleKeyUp(key);
   };
   const onComposerPageScrollKeyUpStable = useStableCallback(onComposerPageScrollKeyUp);
   const onComposerPageScrollRelease = () => {
-    pageScrollControllerRef.current?.releaseActiveKey();
+    pageScrollController.releaseActiveKey();
   };
   const onComposerPageScrollReleaseStable = useStableCallback(onComposerPageScrollRelease);
   const followEnd = () => {
@@ -424,12 +438,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
         return false;
       }
       if (repeat) return true;
-      pageScrollControllerRef.current?.dispose();
+      pageScrollController.dispose();
       scrollToBoundary(key);
       return true;
     }
     cancelBoundaryScroll();
-    pageScrollControllerRef.current?.handleKeyDown(key);
+    pageScrollController.handleKeyDown(key);
     return true;
   };
   const onComposerPageScrollKeyDownStable = useStableCallback(onComposerPageScrollKeyDown);
@@ -460,17 +474,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
-    const controller = createPageScrollController({
-      getContainer: () => viewport.scrollNode,
-      getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
-      onScrollStart: handlePageScrollStart,
-    });
-    pageScrollControllerRef.current = controller;
     return () => {
       unsubscribe();
-      controller.dispose();
       cancelBoundaryScroll();
-      if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
       if (viewportRef.current === viewport) viewportRef.current = null;
       const scroll = visitScrollRef.current;
       scroll?.releaseAnchorScrollHold?.();
