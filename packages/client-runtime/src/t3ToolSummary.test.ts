@@ -7,6 +7,18 @@ function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
 }
 
 describe("summarizeT3ToolCalls", () => {
+  it.each([
+    ["environment-pause-status", "Checked environment pause status 1 time"],
+    ["environment-pause-start", "Requested environment pause 1 time"],
+    ["environment-pause-retry", "Retried environment pause deliveries 1 time"],
+    ["environment-pause-resume", "Requested environment resume 1 time"],
+  ] as const)("describes %s without claiming the environment is quiet", (action, label) => {
+    expect(summarizeT3ToolCalls(action, [completed({}, { quiet: false })])).toEqual({
+      label,
+      failedCount: 0,
+    });
+  });
+
   it("excludes failed and unfinished sends even if the provider reports completed", () => {
     const calls: T3ToolSummaryCall[] = [
       completed({ threadId: "success" }, { messageId: "ok", threadId: "success" }),
@@ -52,4 +64,11 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 0,
     });
   });
+});
+
+it("describes promotion as a request rather than completed promotion", () => {
+  expect(
+    summarizeT3ToolCalls("subagent-promote", [completed({ threadId: "child" }, { sequence: 4 })])
+      .label,
+  ).toBe("Requested 1 subagent promotion");
 });

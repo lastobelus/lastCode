@@ -153,7 +153,11 @@ export default mergeConfig(
         : packExecutable
           ? ["src/binMain.ts"]
           : ["src/bin.ts", "src/claude-history-worker.ts", "src/server.ts"],
-      outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
+      outDir: packBootstrap
+        ? "dist-exe"
+        : packExecutable
+          ? cliAssetDir
+          : (process.env.T3CODE_SERVER_BUILD_STAGE ?? "dist"),
       sourcemap: !packExecutable,
       // V8 keeps every loaded module's source resident.
       minify: true,

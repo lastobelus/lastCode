@@ -31,6 +31,72 @@ const safeRelative = (path: string) =>
   !NodePath.posix.isAbsolute(path) &&
   path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
+function validWorktreeIdentity(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const separator = value.lastIndexOf(":");
+  if (separator < 1 || !NodePath.isAbsolute(value.slice(0, separator))) return false;
+  try {
+    const identity: unknown = JSON.parse(value.slice(separator + 1));
+    return (
+      Array.isArray(identity) &&
+      identity.length === 3 &&
+      identity.every((part) => typeof part === "number" && Number.isFinite(part))
+    );
+  } catch {
+    return false;
+  }
+}
+
+type BuildDeviceChange = { previous: string; current: string };
+
+// A filesystem can be assigned a new device number after reboot. Rebuilds can
+// translate that number only for records and files on the same worktree allocation.
+function buildDeviceChange(ctx: Context, previous: string): BuildDeviceChange | null {
+  const prefix = `${ctx.cwd}:`;
+  if (
+    previous === ctx.worktreeIdentity ||
+    !previous.startsWith(prefix) ||
+    !validWorktreeIdentity(previous)
+  )
+    return null;
+  const [device, inode, birthtime] = JSON.parse(previous.slice(prefix.length)) as [
+    number,
+    number,
+    number,
+  ];
+  const [currentDevice, currentInode, currentBirthtime] = JSON.parse(
+    ctx.worktreeIdentity.slice(prefix.length),
+  ) as [number, number, number];
+  if (
+    device === currentDevice ||
+    inode !== currentInode ||
+    birthtime !== currentBirthtime ||
+    birthtime <= 0
+  )
+    return null;
+  return { previous: `[${device},`, current: `[${currentDevice},` };
+}
+
+function buildWorktreeMatches(ctx: Context, previous: string) {
+  return previous === ctx.worktreeIdentity || buildDeviceChange(ctx, previous) !== null;
+}
+
+function buildIdentityMatches(
+  previous: string | null,
+  current: string,
+  change: BuildDeviceChange | null,
+) {
+  if (change === null || previous === null) return previous === current;
+  const previousOnWorktree = previous.startsWith(change.previous);
+  const currentOnWorktree = current.startsWith(change.current);
+  if (!previousOnWorktree && !currentOnWorktree) return previous === current;
+  return (
+    previousOnWorktree &&
+    currentOnWorktree &&
+    previous.slice(change.previous.length) === current.slice(change.current.length)
+  );
+}
+
 function context(worktreePath: string, root: string) {
   if (!allowedRoot(root)) throw new Error("Unrecognized generated build root");
   const cwd = NodeFS.realpathSync(worktreePath);
@@ -160,23 +226,35 @@ function readRecord(ctx: Context, allowPending = false) {
     throw new Error("Unsafe build ownership record");
   const raw = NodeFS.readFileSync(ctx.recordPath, "utf8");
   const value: unknown = JSON.parse(raw);
-  validateRecord(ctx, value);
+  validateRecord(ctx, value, false);
   if (signature(NodeFS.lstatSync(ctx.recordPath)) !== signature(stat))
     throw new Error("Build ownership changed during observation");
+  const deviceChange = buildDeviceChange(ctx, value.worktreeIdentity);
+  if (value.worktreeIdentity !== ctx.worktreeIdentity && !deviceChange) return null;
   return {
-    record: value as BuildRecord,
+    record: value,
+    deviceChange,
     recordIdentity: signature(stat),
-    token: NodeCrypto.createHash("sha256").update(raw).update(signature(stat)).digest("hex"),
+    token: NodeCrypto.createHash("sha256")
+      .update(raw)
+      .update(signature(stat))
+      .update(ctx.worktreeIdentity)
+      .digest("hex"),
   };
 }
-function validateRecord(ctx: Context, value: unknown): asserts value is BuildRecord {
+function validateRecord(
+  ctx: Context,
+  value: unknown,
+  requireCurrentOwner = true,
+): asserts value is BuildRecord {
   if (
     typeof value !== "object" ||
     value === null ||
     !("version" in value) ||
     value.version !== 1 ||
     !("worktreeIdentity" in value) ||
-    value.worktreeIdentity !== ctx.worktreeIdentity ||
+    !validWorktreeIdentity(value.worktreeIdentity) ||
+    (requireCurrentOwner && !buildWorktreeMatches(ctx, value.worktreeIdentity)) ||
     !("root" in value) ||
     value.root !== ctx.root ||
     !("lastUsedAt" in value) ||
@@ -266,9 +344,11 @@ function writeRecord(ctx: Context, record: BuildRecord, expectedIdentity?: strin
     NodeFS.rmSync(temporary, { force: true });
   }
 }
-function evidenceMatches(file: OwnedFile, target: string) {
+function evidenceMatches(file: OwnedFile, target: string, change: BuildDeviceChange | null = null) {
   const current = fileEvidence(target);
-  return current.identity === file.identity && current.hash === file.hash;
+  return (
+    buildIdentityMatches(file.identity, current.identity, change) && current.hash === file.hash
+  );
 }
 
 type Publication = {
@@ -341,7 +421,8 @@ function readPublication(ctx: Context) {
     typeof value.id !== "string" ||
     !/^[a-f0-9-]{36}$/.test(value.id) ||
     !("worktreeIdentity" in value) ||
-    value.worktreeIdentity !== ctx.worktreeIdentity ||
+    typeof value.worktreeIdentity !== "string" ||
+    !buildWorktreeMatches(ctx, value.worktreeIdentity) ||
     !("root" in value) ||
     value.root !== ctx.root ||
     !("phase" in value) ||
@@ -450,14 +531,22 @@ function readPublication(ctx: Context) {
     throw new Error("Build publication journal changed");
   return value as Publication;
 }
-function preparationDirectory(ctx: Context, directory: Publication["directories"][number]) {
+function preparationDirectory(
+  ctx: Context,
+  directory: Publication["directories"][number],
+  change: BuildDeviceChange | null,
+) {
   const path = safePath(ctx.cwd, `${ctx.root}/${directory.path}`);
   const stat = NodeFS.lstatSync(path);
-  if (!stat.isDirectory() || allocation(stat) !== directory.allocation)
+  if (!stat.isDirectory() || !buildIdentityMatches(directory.allocation, allocation(stat), change))
     throw new Error("Build preparation directory changed identity");
   return path;
 }
-function cleanupPreparation(ctx: Context, publication: Publication) {
+function cleanupPreparation(
+  ctx: Context,
+  publication: Publication,
+  change: BuildDeviceChange | null = null,
+) {
   const byDirectory = new Map<string, Publication["files"]>();
   for (const file of publication.files) {
     const directory = NodePath.posix.dirname(file.temporary);
@@ -468,7 +557,7 @@ function cleanupPreparation(ctx: Context, publication: Publication) {
   for (const directory of publication.directories) {
     let path;
     try {
-      path = preparationDirectory(ctx, directory);
+      path = preparationDirectory(ctx, directory, change);
     } catch (error) {
       if (missing(error)) continue;
       throw error;
@@ -483,7 +572,8 @@ function cleanupPreparation(ctx: Context, publication: Publication) {
           !stat.isFile() ||
           stat.nlink !== 1 ||
           (file.prepared !== null &&
-            (allocation(stat) !== file.prepared || fileEvidence(temporary).hash !== file.hash))
+            (!buildIdentityMatches(file.prepared, allocation(stat), change) ||
+              fileEvidence(temporary).hash !== file.hash))
         )
           throw new Error("Build preparation changed before cleanup");
         NodeFS.unlinkSync(temporary);
@@ -502,25 +592,29 @@ function cleanupPreparation(ctx: Context, publication: Publication) {
 /** Complete only the exact admitted files, under the root mutex. No output glob can mint ownership. */
 function recoverPublication(ctx: Context) {
   const publication = readPublication(ctx);
+  const change = buildDeviceChange(ctx, publication.worktreeIdentity);
   if (publication.phase === "preparing") {
-    cleanupPreparation(ctx, publication);
+    cleanupPreparation(ctx, publication, change);
     NodeFS.unlinkSync(pendingPath(ctx));
     return;
   }
   const current = readRecord(ctx, true);
+  const priorDeviceChange =
+    publication.previous && buildDeviceChange(ctx, publication.previous.worktreeIdentity);
+  const priorProtected =
+    priorDeviceChange !== null && generatedBuildReviewProtection(ctx.cwd, ctx.root);
   const previousSnapshot = recordOwnership(publication.previous);
   const currentSnapshot = ownershipSnapshot(current);
   const currentDigest =
     currentSnapshot === null
       ? null
       : NodeCrypto.createHash("sha256").update(currentSnapshot).digest("hex");
-  if (
-    currentSnapshot !== previousSnapshot &&
-    (publication.nextOwnership === null || currentDigest !== publication.nextOwnership)
-  )
+  const ownershipAlreadyWritten =
+    currentDigest !== null && currentDigest === publication.nextOwnership;
+  if (currentSnapshot !== previousSnapshot && !ownershipAlreadyWritten)
     throw new Error("Build ownership changed before recovery");
   if (publication.phase !== "committed") {
-    for (const directory of publication.directories) preparationDirectory(ctx, directory);
+    for (const directory of publication.directories) preparationDirectory(ctx, directory, change);
     const files: OwnedFile[] = [];
     for (const file of publication.files) {
       const destination = safePath(ctx.cwd, `${ctx.root}/${file.path}`);
@@ -528,12 +622,16 @@ function recoverPublication(ctx: Context) {
       if (NodeFS.existsSync(temporary)) {
         const evidence = fileEvidence(temporary);
         if (
-          allocation(NodeFS.lstatSync(temporary)) !== file.prepared ||
+          !buildIdentityMatches(file.prepared, allocation(NodeFS.lstatSync(temporary)), change) ||
           evidence.hash !== file.hash ||
           evidence.mode !== file.mode
         )
           throw new Error("Prepared build output changed before recovery");
-        if (file.prior ? !evidenceMatches(file.prior, destination) : NodeFS.existsSync(destination))
+        if (
+          file.prior
+            ? priorProtected || !evidenceMatches(file.prior, destination, priorDeviceChange)
+            : NodeFS.existsSync(destination)
+        )
           throw new Error("Build destination changed before recovery");
         // Preparation is beside the destination on its actual filesystem.
         // Atomic replacement never exposes partial copied bytes.
@@ -541,7 +639,7 @@ function recoverPublication(ctx: Context) {
       }
       const evidence = fileEvidence(destination);
       if (
-        allocation(NodeFS.lstatSync(destination)) !== file.prepared ||
+        !buildIdentityMatches(file.prepared, allocation(NodeFS.lstatSync(destination)), change) ||
         evidence.hash !== file.hash ||
         evidence.mode !== file.mode
       )
@@ -553,33 +651,39 @@ function recoverPublication(ctx: Context) {
         bytes: evidence.bytes,
       });
     }
-    const next: BuildRecord = {
-      version: 1,
-      worktreeIdentity: ctx.worktreeIdentity,
-      root: ctx.root,
-      lastUsedAt: Math.max(publication.now, current?.record.lastUsedAt ?? 0),
-      files,
-      emissions: publication.emissions,
-    };
-    publication.nextOwnership = NodeCrypto.createHash("sha256")
-      .update(recordOwnership(next)!)
-      .digest("hex");
-    writePublication(ctx, publication);
+    // Keep a committed record and its journal digest paired if recovery itself is interrupted.
+    const next: BuildRecord | null = ownershipAlreadyWritten
+      ? null
+      : {
+          version: 1,
+          worktreeIdentity: ctx.worktreeIdentity,
+          root: ctx.root,
+          lastUsedAt: Math.max(publication.now, current?.record.lastUsedAt ?? 0),
+          files,
+          emissions: publication.emissions,
+        };
+    if (next) {
+      publication.nextOwnership = NodeCrypto.createHash("sha256")
+        .update(recordOwnership(next)!)
+        .digest("hex");
+      writePublication(ctx, publication);
+    }
     const latest = readRecord(ctx, true);
-    if (ownershipSnapshot(latest) !== ownershipSnapshot(current))
+    if (ownershipSnapshot(latest) !== currentSnapshot)
       throw new Error("Build ownership changed during recovery");
-    if (!writeRecord(ctx, next, latest?.recordIdentity))
+    if (next && !writeRecord(ctx, next, latest?.recordIdentity))
       throw new Error("Build ownership changed during recovery");
     publication.phase = "committed";
     writePublication(ctx, publication);
   }
   const emitted = new Set(publication.emissions.map((file) => file.path));
-  for (const file of publication.previous?.files ?? []) {
+  const previousFiles = priorProtected ? [] : (publication.previous?.files ?? []);
+  for (const file of previousFiles) {
     if (emitted.has(file.path)) continue;
     let destination;
     try {
       destination = safePath(ctx.cwd, `${ctx.root}/${file.path}`);
-      if (!evidenceMatches(file, destination)) continue;
+      if (!evidenceMatches(file, destination, priorDeviceChange)) continue;
     } catch {
       continue;
     } // Edited, missing or unverifiable history remains unowned.
@@ -595,7 +699,7 @@ function recoverPublication(ctx: Context) {
       parent = NodePath.dirname(parent);
     }
   }
-  cleanupPreparation(ctx, publication);
+  cleanupPreparation(ctx, publication, change);
   NodeFS.unlinkSync(pendingPath(ctx));
 }
 
@@ -614,7 +718,7 @@ export function inspectGeneratedBuildOwnership(worktreePath: string, root: strin
   const files = previous.record.files.map((file) => {
     let reason: string | null = null;
     try {
-      if (!evidenceMatches(file, safePath(ctx.cwd, `${root}/${file.path}`)))
+      if (!evidenceMatches(file, safePath(ctx.cwd, `${root}/${file.path}`), previous.deviceChange))
         reason = "Generated file changed since emission";
     } catch (error) {
       reason = missing(error)
@@ -661,7 +765,10 @@ export async function inspectGeneratedBuildOwnershipAsync(worktreePath: string, 
     let reason: string | null = null;
     try {
       const current = await asynchronousFileEvidence(safePath(ctx.cwd, `${root}/${file.path}`));
-      if (current.identity !== file.identity || current.hash !== file.hash)
+      if (
+        !buildIdentityMatches(file.identity, current.identity, previous.deviceChange) ||
+        current.hash !== file.hash
+      )
         reason = "Generated file changed since emission";
     } catch (error) {
       reason = missing(error)
@@ -680,6 +787,7 @@ type RemovalResult = {
 };
 type RemovalAuthority = {
   files: OwnedFile[];
+  deviceChange: BuildDeviceChange | null;
   changedReason: string;
   validate: () => string | null;
   consume: (files: readonly OwnedFile[]) => void;
@@ -691,6 +799,7 @@ function compilerRemovalAuthority(ctx: Context, expectedToken: string): RemovalA
     throw new Error("Build ownership changed before removal");
   return {
     files: previous.record.files,
+    deviceChange: previous.deviceChange,
     changedReason: "Generated file changed since emission",
     validate: () => {
       if (generatedBuildReviewProtection(ctx.cwd, ctx.root))
@@ -755,7 +864,11 @@ function removeVerifiedBatch(
       if (!verified.has(file.path)) continue;
       try {
         const stat = NodeFS.lstatSync(safePath(ctx.cwd, `${ctx.root}/${file.path}`));
-        if (!stat.isFile() || stat.nlink !== 1 || signature(stat) !== file.identity)
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          !buildIdentityMatches(file.identity, signature(stat), authority.deviceChange)
+        )
           progress.result.kept.push({
             path: file.path,
             reason: "Generated file changed before removal",
@@ -787,7 +900,11 @@ function removeVerifiedBatch(
         const stat = NodeFS.lstatSync(target);
         // Hashing and awaited process/policy checks finish before the lock. Ctime
         // prevents accepting rewritten bytes with restored mtime and size.
-        if (!stat.isFile() || stat.nlink !== 1 || signature(stat) !== file.identity) {
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          !buildIdentityMatches(file.identity, signature(stat), authority.deviceChange)
+        ) {
           progress.result.kept.push({
             path: file.path,
             reason: "Generated file changed before removal",
@@ -847,7 +964,10 @@ async function removeAuthorizedFilesAsync(
           safePath(ctx.cwd, `${ctx.root}/${file.path}`),
           signal,
         );
-        if (current.identity === file.identity && current.hash === file.hash)
+        if (
+          buildIdentityMatches(file.identity, current.identity, authority.deviceChange) &&
+          current.hash === file.hash
+        )
           verified.add(file.path);
         else progress.result.kept.push({ path: file.path, reason: authority.changedReason });
       } catch (error) {
@@ -929,7 +1049,9 @@ export function removeGeneratedBuildFiles(
   const progress = removalProgress(requested);
   for (const [index, file] of requested.entries()) {
     try {
-      if (!evidenceMatches(file, safePath(ctx.cwd, `${root}/${file.path}`))) {
+      if (
+        !evidenceMatches(file, safePath(ctx.cwd, `${root}/${file.path}`), authority.deviceChange)
+      ) {
         progress.result.kept.push({ path: file.path, reason: authority.changedReason });
         continue;
       }
@@ -952,37 +1074,55 @@ export function removeGeneratedBuildFiles(
 }
 
 /** The runner creates an empty private stage before invoking a compiler. Only that stage can mint provenance. */
-export function createGeneratedBuildStage(worktreePath: string, root: string) {
+export function createGeneratedBuildStage(
+  worktreePath: string,
+  root: string,
+  options: { readonly defer?: boolean } = {},
+) {
   const ctx = context(worktreePath, root);
   if (!ctx) return null; // Ordinary repository builds keep their existing output behavior.
-  if (hasPendingPublication(ctx)) {
-    const release = acquireBuildMutationLock(ctx);
-    try {
-      recoverPublication(ctx);
-    } finally {
-      release();
-    }
-  }
-  let initial = readRecord(ctx);
-  const directory = NodeFS.mkdtempSync(NodePath.join(ctx.gitDir, "t3-build-stage-"));
-  const initialAllocation = allocation(NodeFS.lstatSync(directory));
+  // Config resolution can choose an output path before a compiler runs. Use a
+  // different name shape from the old, unmarked mkdtemp directories.
+  const directory = NodePath.join(ctx.gitDir, `t3-build-stage-${NodeCrypto.randomUUID()}`);
+  let initial: ReturnType<typeof readRecord>;
+  let initialAllocation: string | undefined;
   let finished = false;
   let pendingPublicationId: string | null = null;
+  const start = () => {
+    if (finished) throw new Error("Build stage already finished");
+    if (initialAllocation !== undefined) return;
+    const current = context(ctx.cwd, ctx.root);
+    if (current?.worktreeIdentity !== ctx.worktreeIdentity || current.gitDir !== ctx.gitDir)
+      throw new Error("Build workspace changed before compilation started");
+    if (hasPendingPublication(ctx)) {
+      const release = acquireBuildMutationLock(ctx);
+      try {
+        recoverPublication(ctx);
+      } finally {
+        release();
+      }
+    }
+    initial = readRecord(ctx);
+    NodeFS.mkdirSync(directory, { mode: 0o700 });
+    initialAllocation = allocation(NodeFS.lstatSync(directory));
+  };
+  if (!options.defer) start();
   const discard = () => {
-    if (finished) return;
+    if (finished || initialAllocation === undefined) return;
     if (
       NodeFS.realpathSync(directory) !== directory ||
       allocation(NodeFS.lstatSync(directory)) !== initialAllocation
     )
       throw new Error("Build stage changed identity");
-    NodeFS.rmSync(directory, { recursive: true }); // Only the fresh, runner-owned stage, never an actual output root.
+    NodeFS.rmSync(directory, { recursive: true, maxRetries: 3 }); // Only the fresh, runner-owned stage, never an actual output root.
     finished = true;
   };
   return {
     directory,
+    start,
     discard,
     publish(now: number, sourceDirectory = directory, retainStage = false) {
-      if (finished || !Number.isSafeInteger(now) || now < 0)
+      if (finished || initialAllocation === undefined || !Number.isSafeInteger(now) || now < 0)
         throw new Error("Invalid build publication");
       const source = NodeFS.realpathSync(sourceDirectory);
       if (source !== directory && !source.startsWith(`${directory}${NodePath.sep}`))
@@ -1033,16 +1173,26 @@ export function createGeneratedBuildStage(worktreePath: string, root: string) {
         if (ownershipSnapshot(readRecord(ctx)) !== initialOwnership)
           throw new Error("Another build changed output ownership");
         const priorFiles = new Map(initial?.record.files.map((file) => [file.path, file]) ?? []);
+        const priorDeviceChange = initial?.deviceChange ?? null;
+        const priorProtected =
+          priorDeviceChange !== null && generatedBuildReviewProtection(ctx.cwd, ctx.root);
         const plans = emitted.map((file) => {
           const destination = safePath(ctx.cwd, `${root}/${file.path}`);
           try {
             const existing = fileEvidence(destination);
             const prior = priorFiles.get(file.path);
-            if (prior && existing.identity === prior.identity && existing.hash === prior.hash)
+            if (
+              prior &&
+              !priorProtected &&
+              buildIdentityMatches(prior.identity, existing.identity, priorDeviceChange) &&
+              existing.hash === prior.hash
+            )
               return { file, destination, prior, skip: false };
             if (existing.hash === file.hash)
               return { file, destination, prior: undefined, skip: true };
-            throw new Error(`Build output collision requires file review: ${root}/${file.path}`);
+            throw new Error(
+              `Build output collision requires file review: ${root}/${file.path}. The existing file differs from the new build output and no current build owns these bytes, so it was left in place. Review it or move it aside, then rebuild.`,
+            );
           } catch (error) {
             if (missing(error)) return { file, destination, prior: undefined, skip: false };
             throw error;
@@ -1194,7 +1344,7 @@ function rootAllocation(ctx: Context) {
   return allocation(stat);
 }
 
-function readReview(ctx: Context): ReviewSnapshot | null {
+function readReview(ctx: Context, includeStaleObservation = false): ReviewSnapshot | null {
   const path = reviewPath(ctx);
   let fd;
   try {
@@ -1213,7 +1363,8 @@ function readReview(ctx: Context): ReviewSnapshot | null {
       typeof value !== "object" ||
       value === null ||
       value.version !== 1 ||
-      value.worktreeIdentity !== ctx.worktreeIdentity ||
+      !validWorktreeIdentity(value.worktreeIdentity) ||
+      (value.protected && value.worktreeIdentity !== ctx.worktreeIdentity) ||
       value.root !== ctx.root ||
       typeof value.rootAllocation !== "string" ||
       typeof value.lastUsedAt !== "number" ||
@@ -1250,6 +1401,8 @@ function readReview(ctx: Context): ReviewSnapshot | null {
       signature(NodeFS.fstatSync(fd)) !== signature(stat)
     )
       throw new Error("Build review changed during observation");
+    // Observation-only clocks hold no consent; retained protection still binds to its owner.
+    if (value.worktreeIdentity !== ctx.worktreeIdentity && !includeStaleObservation) return null;
     return {
       record: value as ReviewRecord,
       token: digest(raw + signature(stat)),
@@ -1387,7 +1540,7 @@ export function generatedBuildReviewProtection(worktreePath: string, relativeCan
         digest(value.root) !== match[1]
       )
         return true;
-      const previous = readReview({ ...ctx, root: value.root });
+      const previous = readReview({ ...ctx, root: value.root }, true);
       if (!previous) return true;
       if (!previous.record.protected) continue;
       const root = previous.record.root;
@@ -1745,6 +1898,7 @@ export async function removeReviewedBuildFilesAsync(
     throw new Error("Build review changed before removal");
   const authority: RemovalAuthority = {
     files: current.record.files,
+    deviceChange: null,
     changedReason: "Generated file changed since review",
     validate: () => {
       try {

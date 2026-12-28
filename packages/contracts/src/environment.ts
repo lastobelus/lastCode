@@ -119,6 +119,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreeLaunchWithoutBaseRef: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
+  /** Server persists the environment-owned Local CI policy. */
+  lastcodeLocalCi: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
   storageCleanupRun: Schema.optionalKey(Schema.Boolean),
   /** Honors the deleteOldToolCalls setting. */
