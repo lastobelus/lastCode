@@ -4,6 +4,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
+import type { HandoffMenuDescriptor } from "../handoffs/handoffMenu";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -14,6 +15,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "mark-persistent"
+  | "disable-persistence"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -32,11 +35,16 @@ export type ThreadActionMenuId =
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
+  | "mark-read"
   | "copy"
   | "copy-path"
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | `handoff:${string}`
+  | "handoff-show-all"
+  | "handoffs-heading"
+  | "handoffs-empty"
   | "archive"
   | "delete";
 
@@ -156,16 +164,22 @@ export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
   "canFind" | "autoSettleEnabled" | "groups" | "supports"
 > & {
-  readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
+  readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut"> & {
+    readonly persistence?: boolean;
+  };
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  readonly isPersistent?: boolean;
+  readonly handoffs?: ReadonlyArray<HandoffMenuDescriptor>;
+  readonly handoffsOverflow?: boolean;
 };
 
 /**
- * Local navigation, read markers, and copying remain available to read-only clients. Organize and
- * Hand off are only submenus; their children decide.
+ * Local actions need no operate grant. Synced read markers check the destination grant.
+ * Submenus inherit availability from their entries.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (action.startsWith("handoff:")) return false;
   return ![
     "find",
     "organize",
@@ -175,11 +189,15 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "project-settings",
     "mark-unread",
     "share-guest",
+    "mark-read",
     "copy",
     "copy-path",
     "copy-branch",
     "copy-thread",
     "copy-thread-id",
+    "handoff-show-all",
+    "handoffs-heading",
+    "handoffs-empty",
   ].includes(action);
 }
 
@@ -369,9 +387,8 @@ function lockForReadOnly(
 }
 
 /**
- * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
- * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
- * header and command palette, and project settings and filters stay in the project controls.
+ * The text-only sidebar menu groups status, editing, transfers, handoff history and removal.
+ * New thread on branch and Auto-settle stay in the thread header and command palette.
  */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
@@ -419,6 +436,7 @@ export function buildSidebarThreadMenuItems(
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
+    { id: "mark-read", label: resolve(msg("Mark read")) },
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.grouped !== undefined
@@ -466,7 +484,7 @@ export function buildSidebarThreadMenuItems(
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
       : []),
   ];
-  const groupedItems = joinMenuGroups([
+  const groupedItems = joinMenuGroups<ThreadActionMenuId>([
     status,
     [
       {
@@ -492,6 +510,19 @@ export function buildSidebarThreadMenuItems(
         },
         organize,
       ),
+      ...(state.supports.persistence
+        ? [
+            state.isPersistent
+              ? {
+                  id: "disable-persistence" as const,
+                  label: resolve(msg("Disable persistent thread")),
+                }
+              : {
+                  id: "mark-persistent" as const,
+                  label: resolve(msg("Mark as persistent thread")),
+                },
+          ]
+        : []),
     ],
     [
       ...(state.canPopout
@@ -518,17 +549,51 @@ export function buildSidebarThreadMenuItems(
         children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
       },
     ],
+    state.handoffs === undefined
+      ? []
+      : [
+          { id: "handoffs-heading", label: resolve(msg("Handoffs")), disabled: true },
+          ...(state.handoffs.length > 0
+            ? state.handoffs.map(({ entry, label }) => ({
+                id: `handoff:${entry.id}` as const,
+                label,
+              }))
+            : [
+                {
+                  id: "handoffs-empty" as const,
+                  label: resolve(msg("No handoffs yet")),
+                  disabled: true,
+                },
+              ]),
+          ...(state.handoffsOverflow
+            ? [{ id: "handoff-show-all" as const, label: resolve(msg("Show all…")) }]
+            : []),
+        ],
     [
+      ...(state.hasRunningAction
+        ? [
+            {
+              id: "cancel-action" as const,
+              label: resolve(msg("Cancel running Action")),
+              destructive: true,
+            },
+          ]
+        : []),
       {
         id: "archive",
-        label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
-        disabled: state.isRunning,
+        label: state.isPersistent
+          ? resolve(msg("Archive thread (disable persistence first)"))
+          : resolve(msg({ context: "verb, archive the thread" })`Archive`),
+        disabled: state.isPersistent || state.isRunning,
       },
       {
         id: "delete",
-        label: state.confirmsDelete
-          ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
-          : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        label: state.isPersistent
+          ? resolve(msg("Delete (disable persistence first)"))
+          : state.confirmsDelete
+            ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
+            : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        disabled: state.isPersistent,
         destructive: true,
       },
     ],
@@ -638,6 +703,7 @@ export function buildThreadActionMenuItems(
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
+    { id: "mark-read", label: resolve(msg("Mark read")), icon: "check" },
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
