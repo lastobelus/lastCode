@@ -426,6 +426,7 @@ interface CandidateReport {
       readonly status: string;
       readonly logPath: string;
       readonly exitCode?: number;
+      readonly testFiles?: readonly string[];
     }>;
   }>;
 }
@@ -447,6 +448,8 @@ describe("complete checkpoint candidate validation", () => {
     "fails twice",
     "candidate changed",
     "second retry invalidated",
+    "no failed file reported",
+    "no passing file reported",
     "app unavailable",
   ] as const)("retains validation evidence when a revision test step %s", (mode) => {
     const { fixture, merged, environment } = historicalFixture(false);
@@ -494,7 +497,9 @@ echo '{"kind":"accepted"}'
       });
       const changed = mode === "candidate changed";
       const invalidated = mode === "second retry invalidated";
-      const recovered = !changed && !invalidated && mode !== "fails twice";
+      const noFailedFile = mode === "no failed file reported";
+      const retryFailed = mode === "fails twice" || mode === "no passing file reported";
+      const recovered = !changed && !invalidated && !noFailedFile && !retryFailed;
       assert.equal(result.status, recovered ? 0 : 1, result.stderr || result.stdout);
       const commonGitDir = git(fixture.repo, [
         "rev-parse",
@@ -506,7 +511,7 @@ echo '{"kind":"accepted"}'
       )!;
       assert.equal(
         report.status,
-        recovered ? "passed" : mode === "fails twice" ? "failed" : "incomplete",
+        recovered ? "passed" : changed || invalidated ? "incomplete" : "failed",
       );
       assert.equal(remoteMissing(fixture.origin, `refs/tags/${tag}`), !recovered);
       assert.equal(
@@ -523,7 +528,10 @@ echo '{"kind":"accepted"}'
             event.startsWith(`vp run --filter ${workspace} `) && event.includes(" --no-cache "),
         );
       assert.equal(tests("@fixture/early").length, invalidated ? 2 : 1);
-      assert.equal(tests("@fixture/later").length, changed ? 1 : 2);
+      const laterEvents = tests("@fixture/later");
+      assert.equal(laterEvents.length, changed || noFailedFile ? 1 : 2);
+      assert.notInclude(laterEvents[0]!, "/flaky.test.ts");
+      if (laterEvents[1]) assert.match(laterEvents[1], /\/fixtures\/later\/flaky\.test\.ts$/u);
       assert.equal(leafEvents.filter((event) => event === "release-smoke").length, 1);
       if (invalidated) {
         assert.match(result.stderr, /Working tree must be clean/u);
@@ -531,23 +539,26 @@ echo '{"kind":"accepted"}'
         const notice = NodeFS.readFileSync(noticePath, "utf8");
         assert.include(
           notice,
-          `During Full CI for ${tag}, Workspace tests (@fixture/early) passed on retry.`,
+          `During Full CI for ${tag}, Workspace tests (@fixture/early) (\`fixtures/early/flaky.test.ts\`) passed on retry.`,
         );
         assert.notInclude(notice, label);
         return;
       }
-      if (changed) {
-        assert.match(result.stderr, /Working tree must be clean/u);
+      if (changed || noFailedFile) {
+        if (changed) assert.match(result.stderr, /Working tree must be clean/u);
+        if (noFailedFile)
+          assert.match(result.stdout, /Skipping retry because Vitest did not identify/u);
         assert.isUndefined(step.attempts);
       } else {
         assert.equal(step.status, recovered ? "passed" : "failed");
         const [initial, retry] = step.attempts!;
         assert.equal(initial!.status, "failed");
         assert.equal(initial!.exitCode, 1);
+        assert.deepEqual(retry!.testFiles, ["fixtures/later/flaky.test.ts"]);
         assert.match(NodeFS.readFileSync(initial!.logPath, "utf8"), /fixture first test failure/u);
         assert.match(
           NodeFS.readFileSync(retry!.logPath, "utf8"),
-          recovered ? /fixture passed on retry/u : /fixture second test failure/u,
+          mode === "fails twice" ? /fixture second test failure/u : /fixture passed on retry/u,
         );
       }
       assert.equal(NodeFS.existsSync(noticePath), recovered && mode !== "app unavailable");
@@ -566,7 +577,10 @@ echo '{"kind":"accepted"}'
         assert.equal(NodeFS.existsSync(pending), false);
         const notice = NodeFS.readFileSync(noticePath, "utf8");
         assert.include(notice, "fixture-maintenance-thread");
-        assert.include(notice, `During Full CI for ${tag}, ${label} passed on retry.`);
+        assert.include(
+          notice,
+          `During Full CI for ${tag}, ${label} (\`fixtures/later/flaky.test.ts\`) passed on retry.`,
+        );
         assert.include(notice, NodePath.join(reportDir, "report.json"));
         assert.equal(notice.split("passed on retry.").length, 2);
       }

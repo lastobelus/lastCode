@@ -41,6 +41,7 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lib/lastcode-ci-process.ts",
   "scripts/lib/lastcode-ci-process-identity.ts",
   "scripts/lib/lastcode-ci-scope.ts",
+  "scripts/lib/lastcode-ci-test-reporter.ts",
   "scripts/lib/lastcode-ci-worker.mjs",
   "scripts/lib/lastcode-ci-workspace-test.ts",
   "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
@@ -156,22 +157,31 @@ if [ "$*" = 'run --filter @t3tools/source-control-github generate --check' ] && 
 if [ "$*" = 'run --filter t3 generate --check' ] && [ -f "$FIXTURE_CI_FAILURES/expo-generate" ]; then echo 'fixture Expo generation failure'; exit 71; fi
 if [ "$1" = run ] && [ "$2" = -r ] && [ "$5" = typecheck ] && [ -f "$FIXTURE_CI_FAILURES/typecheck" ]; then echo 'fixture smoke typecheck failure'; exit 72; fi
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/early ] && [ "$7" = typecheck ] && [ -f "$FIXTURE_CI_FAILURES/typecheck" ]; then echo 'fixture early typecheck failure'; exit 72; fi
+report_test_file() {
+  if [ -n "$LASTCODE_CHECKPOINT_TEST_REPORT" ]; then
+    printf '{"status":"%s","files":[{"path":"%s/fixtures/%s/flaky.test.ts","project":"fixture"}]}\\n' "$1" "$(pwd -P)" "$2" > "$LASTCODE_CHECKPOINT_TEST_REPORT"
+  fi
+}
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/early ] && [ "$5" = --no-cache ] && [ "$8" = test ] && [ "$FIXTURE_CI_TEST_RETRY" = 'second retry invalidated' ]; then
   if [ ! -f "$FIXTURE_CI_FAILURES/early-attempted" ]; then
     touch "$FIXTURE_CI_FAILURES/early-attempted"
     echo 'fixture early test failure'
+    report_test_file failed early
     exit 1
   fi
+  report_test_file passed early
 fi
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/later ] && [ "$5" = --no-cache ] && [ "$8" = test ] && [ -n "$FIXTURE_CI_TEST_RETRY" ]; then
   if [ ! -f "$FIXTURE_CI_FAILURES/retry-attempted" ]; then
     touch "$FIXTURE_CI_FAILURES/retry-attempted"
     if [ "$FIXTURE_CI_TEST_RETRY" = 'candidate changed' ]; then echo dirty > unexpected-ci-output.txt; fi
     echo 'fixture first test failure'
+    if [ "$FIXTURE_CI_TEST_RETRY" != 'no failed file reported' ]; then report_test_file failed later; fi
     exit 1
   fi
   if [ "$FIXTURE_CI_TEST_RETRY" = 'fails twice' ]; then echo 'fixture second test failure'; exit 1; fi
   if [ "$FIXTURE_CI_TEST_RETRY" = 'second retry invalidated' ]; then echo dirty > unexpected-ci-output.txt; fi
+  if [ "$FIXTURE_CI_TEST_RETRY" != 'no passing file reported' ]; then report_test_file passed later; fi
   echo 'fixture passed on retry'
 fi
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/later ] && [ "$5" = --no-cache ] && [ "$8" = test ] && [ -f "$FIXTURE_CI_FAILURES/test" ]; then echo 'fixture later test failure'; exit 73; fi
@@ -245,6 +255,11 @@ function initFixture(): Fixture {
       repo,
       `fixtures/${name}/package.json`,
       `${JSON.stringify({ name: `@fixture/${name}`, scripts: { typecheck: "fixture", test: "fixture" } })}\n`,
+    );
+    write(
+      repo,
+      `fixtures/${name}/flaky.test.ts`,
+      "// Test file represented by the fixture runner.\n",
     );
   }
   write(

@@ -33,6 +33,10 @@ import {
 import { CiCommandFailure, runCiProcess } from "./lib/lastcode-ci-process.ts";
 import { runCiStep, runCollectedCiSteps, type CiStepResult } from "./lib/lastcode-ci-collection.ts";
 import {
+  coversCheckpointTestFiles,
+  readCheckpointTestFiles,
+} from "./lib/lastcode-ci-test-reporter.ts";
+import {
   CATALOG_ORDER_CHECK,
   PUBLICATION_CHECKS,
   pinnedCatalogOrderCheck,
@@ -1501,8 +1505,11 @@ async function executeLocalCi(
         : undefined;
     const reportPath = diagnosticDirectory && NodePath.join(diagnosticDirectory, "report.json");
     const results: CiStepResult[] = [];
-    const retries = new Map<number, CiStepResult | undefined>();
-    const finalResults = () => results.map((result, index) => retries.get(index) ?? result);
+    const retries = new Map<number, { files: string[]; result?: CiStepResult }>();
+    const finalResults = () => results.map((result, index) => retries.get(index)?.result ?? result);
+    let captureCheckpointTestFiles = false;
+    const testReportPath = (index: number, retry: boolean) =>
+      NodePath.join(transferOutputDirectory, `${index + 1}${retry ? ".retry" : ""}.tests.json`);
     const stepLogPath = (index: number, retry: boolean) =>
       diagnosticDirectory &&
       NodePath.join(diagnosticDirectory, `${index + 1}${retry ? ".retry" : ""}.log`);
@@ -1561,12 +1568,15 @@ async function executeLocalCi(
             },
             steps: steps.map((step, index) => {
               const first = reportAttempt(results[index], index, false);
-              if (!retries.has(index)) return { ...step, ...first };
               const retry = retries.get(index);
-              const second = reportAttempt(retry, index, true);
+              if (!retry) return { ...step, ...first };
+              const second = {
+                ...reportAttempt(retry.result, index, true),
+                testFiles: retry.files,
+              };
               return {
                 ...step,
-                ...(retry ? second : first),
+                ...(retry.result ? second : first),
                 attempts: [first, second],
               };
             }),
@@ -1596,7 +1606,11 @@ async function executeLocalCi(
         console.warn("[lastcode:ci] Could not record dependency use.");
       }
     };
-    const executeCommandStep = async (step: CommandStep, logPath: string | undefined) => {
+    const executeCommandStep = async (
+      step: CommandStep,
+      logPath: string | undefined,
+      testReport?: { path: string; firstReport?: string },
+    ) => {
       const inheritedEnv = resolveCiCommandEnvironment(
         step,
         repoRoot,
@@ -1618,6 +1632,8 @@ async function executeLocalCi(
           onSpawn: (pid) => lease.recordChild(pid),
           env: {
             ...inheritedEnv,
+            LASTCODE_CHECKPOINT_TEST_REPORT: testReport?.path,
+            LASTCODE_CHECKPOINT_FAILED_TEST_REPORT: testReport?.firstReport,
             VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS:
               options.candidate && step.workspaceTask === "test"
                 ? String(CHECKPOINT_TEST_TIMEOUT_FLOOR_MS)
@@ -1641,9 +1657,14 @@ async function executeLocalCi(
         noteDependencyUse(step);
       }
     };
-    const executeStep = async (step: LocalCiStep, index: number, retry = false) => {
+    const executeStep = async (
+      step: LocalCiStep,
+      index: number,
+      failedFiles?: ReturnType<typeof readCheckpointTestFiles>,
+    ) => {
       signal.throwIfAborted();
-      const summary = retry ? `Retry: ${step.label}` : step.label;
+      const retry = failedFiles !== undefined;
+      const summary = retry ? `Retry failed files: ${step.label}` : step.label;
       console.log(`\n[lastcode:ci] ${index + 1}/${steps.length} ${summary}`);
       lastCodeAction.progress({
         state: "working",
@@ -1667,7 +1688,31 @@ async function executeLocalCi(
         runProcess(repoRoot, "git", ["diff", "--check", `${baseCommit!}...${commitBefore}`]);
         return;
       }
-      await executeCommandStep(step, stepLogPath(index, retry));
+      if (!captureCheckpointTestFiles || step.workspaceTask !== "test") {
+        await executeCommandStep(step, stepLogPath(index, false));
+        return;
+      }
+      const path = testReportPath(index, retry);
+      const filter = [...new Set(failedFiles?.map((file) => file.path))];
+      await executeCommandStep(
+        {
+          ...step,
+          args: [
+            ...step.args,
+            "--reporter=default",
+            `--reporter=${NodePath.join(import.meta.dirname, "lib", "lastcode-ci-test-reporter.ts")}`,
+            ...filter,
+          ],
+        },
+        stepLogPath(index, retry),
+        { path, ...(retry ? { firstReport: testReportPath(index, false) } : {}) },
+      );
+      if (
+        failedFiles &&
+        !coversCheckpointTestFiles(readCheckpointTestFiles(path, "passed"), failedFiles)
+      ) {
+        throw new CiCommandFailure("The retry did not report every failed test file as passing.");
+      }
     };
     const assertCandidateUnchanged = async () => {
       // Synchronous scope/Git-only runs must also dispatch pending cancellation
@@ -1708,7 +1753,7 @@ async function executeLocalCi(
     };
     try {
       if (options.mode === "full") {
-        const canRetry = options.candidate && !(await readToolingStatus());
+        captureCheckpointTestFiles = Boolean(options.candidate && !(await readToolingStatus()));
         await runCollectedCiSteps({
           steps,
           signal,
@@ -1725,7 +1770,7 @@ async function executeLocalCi(
         );
         const blocked = results.filter((result) => result.status === "blocked");
         if (
-          canRetry &&
+          captureCheckpointTestFiles &&
           blocked.length === 0 &&
           failedIndices.length > 0 &&
           failedIndices.length <= MAX_CHECKPOINT_FAILED_TEST_STEPS &&
@@ -1738,31 +1783,56 @@ async function executeLocalCi(
             );
           })
         ) {
-          // Keep the candidate, installed tools, and CI capacity owned by this run.
-          await assertRetryInputsUnchanged();
-          const recovered: string[] = [];
-          for (const index of failedIndices) {
-            // A failed check ran with all of its prerequisites already passing.
-            const step = steps[index]!;
-            retries.set(index, undefined);
-            writeDiagnostics("running");
-            const result = await runCiStep(
-              step.label,
-              () => executeStep(step, index, true),
-              signal,
-              isCheckFailure,
+          const failedSteps = failedIndices.map((index) => ({
+            index,
+            files: readCheckpointTestFiles(testReportPath(index, false), "failed"),
+          }));
+          const unclassified = failedSteps.filter(
+            ({ files }) =>
+              files.length === 0 ||
+              files.some(
+                ({ path }) => !NodePath.normalize(path).startsWith(`${repoRoot}${NodePath.sep}`),
+              ),
+          );
+          if (unclassified.length > 0) {
+            console.log(
+              `[lastcode:ci] Skipping retry because Vitest did not identify the failed test files for ${unclassified.map(({ index }) => steps[index]!.label).join(", ")}.`,
             );
-            retries.set(index, result);
-            reportResult(result, true);
+          } else {
+            // Keep the candidate, installed tools, and CI capacity owned by this run.
             await assertRetryInputsUnchanged();
-            if (
-              result.status === "passed" &&
-              options.candidate &&
-              diagnosticDirectory &&
-              process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID
-            ) {
-              recovered.push(result.label);
-              retainCiRetryNotice(diagnosticDirectory, options.candidate.checkpointTag, recovered);
+            const recovered: string[] = [];
+            for (const { index, files } of failedSteps) {
+              const step = steps[index]!;
+              const retry = {
+                files: [...new Set(files.map(({ path }) => NodePath.relative(repoRoot, path)))],
+              };
+              retries.set(index, retry);
+              writeDiagnostics("running");
+              const result = await runCiStep(
+                step.label,
+                () => executeStep(step, index, files),
+                signal,
+                isCheckFailure,
+              );
+              retries.set(index, { ...retry, result });
+              reportResult(result, true);
+              await assertRetryInputsUnchanged();
+              if (
+                result.status === "passed" &&
+                options.candidate &&
+                diagnosticDirectory &&
+                process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID
+              ) {
+                recovered.push(
+                  `${result.label} (${retry.files.map((file) => `\`${file}\``).join(", ")})`,
+                );
+                retainCiRetryNotice(
+                  diagnosticDirectory,
+                  options.candidate.checkpointTag,
+                  recovered,
+                );
+              }
             }
           }
         }
