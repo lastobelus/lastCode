@@ -11013,6 +11013,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.usageLimitContinuationOfRunId,
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
+      command.backgroundResultContinuation?.originRunId,
       ...(command.dispatchMode.type === "steer_active" ||
       command.dispatchMode.type === "steer_active_native" ||
       command.dispatchMode.type === "restart_active"
