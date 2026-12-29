@@ -831,9 +831,13 @@ it.layer(layerFollowups)("delegated background wakes", (it) => {
   );
   it.effect.each([
     { driver, modelSelection, wake: "completion" },
-    { driver: CLAUDE_PROVIDER, modelSelection: claudeModelSelection, wake: "completion" },
+    {
+      driver: CLAUDE_PROVIDER,
+      modelSelection: claudeModelSelection,
+      wake: "completion after a later turn",
+    },
     { driver, modelSelection, wake: "restart" },
-  ] as const)("reconciles the awaited $driver command after $wake", (childProvider) =>
+  ] as const)("reconciles the awaited $driver command on $wake", (childProvider) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -915,15 +919,30 @@ it.layer(layerFollowups)("delegated background wakes", (it) => {
           updatedAt: now,
         },
       });
+      const hasLaterTurn = childProvider.wake === "completion after a later turn";
       const initialRun = runEvent({
         threadId: childThreadId,
         runId: childRunId,
         providerThreadId: providerThread.id,
         modelSelection: childProvider.modelSelection,
-        ordinal: 1,
+        ordinal: hasLaterTurn ? 2 : 1,
         status: "completed",
         now,
       });
+      const surroundingRuns = hasLaterTurn
+        ? [1, 3].map((ordinal) => {
+            const event = runEvent({
+              threadId: childThreadId,
+              runId: RunId.make(`run:${name}:${ordinal}`),
+              providerThreadId: providerThread.id,
+              modelSelection: childProvider.modelSelection,
+              ordinal,
+              status: "completed",
+              now,
+            });
+            return { ...event, payload: { ...event.payload, delegatedTaskId: taskId } };
+          })
+        : [];
       yield* eventSink.write({
         events: [
           rosterEvent("running", {
@@ -931,6 +950,7 @@ it.layer(layerFollowups)("delegated background wakes", (it) => {
           }),
           answer(childRunId, "Still running."),
           { ...initialRun, payload: { ...initialRun.payload, delegatedTaskId: taskId } },
+          ...surroundingRuns,
         ],
       });
       const task = () =>
@@ -1016,6 +1036,10 @@ it.layer(layerFollowups)("delegated background wakes", (it) => {
       const wakeRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
         (run) => run.userMessageId === wakeRunMessageId,
       )!;
+      if (hasLaterTurn) {
+        const shell = yield* orchestrator.getThreadShell(childThreadId);
+        assert.equal(shell?.activeRunId, wakeRun.id);
+      }
       assert.equal(wakeRun.delegatedTaskId, taskId);
       assert.equal(wakeRun.providerInstanceId, childProvider.modelSelection.instanceId);
       yield* eventSink.write({
